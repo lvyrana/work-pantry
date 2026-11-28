@@ -1,0 +1,11 @@
+node_modules/
+dist/
+keepstate.local.json
+*.local.json
+.DS_Store
+.keepstate.log
+playwright-report/
+test-results/
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts

@@ -1,0 +1,12 @@
+{
+  "scanRoots": ["~/Desktop"],
+  "capabilityRoots": ["~/.codex/skills", "~/.agents/skills"],
+  "explicitExcludedRoots": [
+    "~/Library/Mobile Documents",
+    "~/Pictures/Photos Library.photoslibrary",
+    "~/.codex/plugins/cache"
+  ],
+  "maxProjectDepth": 3,
+  "maxProjects": 80,
+  "maxFilesPerProject": 30000
+}
