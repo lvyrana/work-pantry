@@ -1,8 +1,8 @@
-# Keepstate · 留态
+# Work Pantry（AI 工具盘点与项目收尾）
 
 让项目从开工就放好草稿。验收时，按这一次任务找交付稿、原始素材、可编辑文件和待复核的过程稿。每周记录工具版本、重复安装和缓存变化。
 
-双击 macOS 上的 `启动留态.command` 打开本机工作台。命令行也可以运行 `npm install`、`npm run build`、`npm start`，地址为 `http://127.0.0.1:4174`。验证用 `npm test`。
+双击 macOS 上的 `启动 Work Pantry.command` 打开本机工作台。命令行也可以运行 `npm install`、`npm run build`、`npm start`，地址为 `http://127.0.0.1:4174`。验证用 `npm test`。
 
 ## 在聊天里用
 
@@ -15,7 +15,7 @@
 
 ## 两个版本
 
-当前工作名为 Keepstate（留态）。通用版在 `main` 开发，包含本机工作台、项目收尾 Skill、扫描器和周检。私人版在 `personal` 维护，沿用通用代码，并在 `site/` 保存私人 GPT 站点的前端与发布配置。通用功能可从 `main` 合入 `personal`。发布开源版时只推送 `main`。
+Work Pantry 的开源版在 `main` 开发，包含本机工作台、项目收尾 Skill、扫描器和周检。私人版在 `personal` 维护，沿用通用代码，并在 `site/` 保存私人 GPT 站点的前端与发布配置。通用功能可从 `main` 合入 `personal`。发布开源版时只推送 `main`。
 
 ## 本机配置与私人站点
 

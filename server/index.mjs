@@ -60,10 +60,10 @@ const server = createServer(async (request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     response.end(await readFile(path.join(dist, 'index.html')))
   } catch {
-    json(response, 404, { error: 'Keepstate frontend is not built. Run npm run build.' })
+    json(response, 404, { error: 'Work Pantry frontend is not built. Run npm run build.' })
   }
 })
 
 server.listen(port, host, () => {
-  console.log(`Keepstate local read-only scanner: http://${host}:${port}`)
+  console.log(`Work Pantry local read-only scanner: http://${host}:${port}`)
 })
