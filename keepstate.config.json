@@ -1,6 +1,12 @@
 {
-  "scanRoots": ["~/Desktop"],
-  "capabilityRoots": ["~/.codex/skills", "~/.agents/skills"],
+  "scanRoots": [
+    "~/Desktop"
+  ],
+  "capabilityRoots": [
+    "~/.codex/skills",
+    "~/.agents/skills",
+    "~/.claude/skills"
+  ],
   "explicitExcludedRoots": [
     "~/Library/Mobile Documents",
     "~/Pictures/Photos Library.photoslibrary",

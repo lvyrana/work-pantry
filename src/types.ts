@@ -24,13 +24,21 @@ export interface ProjectRecord {
   detectedAgents: string[]
   lifecycleStatus: 'active' | 'idle_wrap_candidate' | 'blocked' | 'archived'
   lastActiveAt: string
-  deliverablePaths: { path: string; exists: boolean; sizeBytes: number }[]
+  deliverablePaths: { path: string; exists: boolean; sizeBytes: number; flaggedFinal?: boolean }[]
+  isTask?: boolean
+  incomplete?: boolean
+  originals?: {path:string; logicalBytes:number}[]
+  sources?: {path:string; logicalBytes:number}[]
+  workingFiles?: {path:string; logicalBytes:number}[]
+  documentCount?: number
   lockfiles: string[]
   runtimePinned: string | null
   reconstructTier: ReconstructTier
   git: GitTripletStatus
   blockReasons: string[]
   assets: {
+    reviewBytes?: number
+    reviewFiles?: {path: string; kind: string; logicalBytes: number}[]
     rawMaterialsBytes: number
     deliverablesBytes: number
     workspaceCodeBytes: number
@@ -47,11 +55,12 @@ export interface CapabilityRecord {
   configPath: string
   declaredVersion: string | null
   usedBy: string[]
-  hasLocalModifications: boolean
+  source?: string | null
+  hasLocalModifications: boolean | null
   permissions: {
     network: 'none' | 'restricted' | 'unrestricted' | 'unknown_static'
     fileWrite: 'read_only' | 'workspace_only' | 'broad' | 'unknown_static'
-    secretsEnvRef: boolean
+    secretsEnvRef: boolean | null
     executableScripts: boolean
     dataScopeNote: string
   }

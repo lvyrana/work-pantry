@@ -1,49 +1,24 @@
-# Keepstate / 留态
+# Keepstate · 留态
 
-本地优先的 AI 工作区生命周期与能力维护工具。V0.1 只做只读扫描与 Dry-run 预案，不删除、不更新、不联网、不启动第三方工具。
+让项目从开工就放好草稿。验收时，按这一次任务找交付稿、原始素材、可编辑文件和待复核的过程稿。每周记录工具版本、重复安装和缓存变化。
 
-代码按“两层产品”组织：仓库内是可开源的通用核心；`keepstate.local.json` 是不进入 Git 的私人 profile。私人版本复用同一内核，可以设置自己的称呼、扫描根目录、排除路径和 Agent 别名。
+双击 macOS 上的 `启动留态.command` 打开本机工作台。命令行也可以运行 `npm install`、`npm run build`、`npm start`，地址为 `http://127.0.0.1:4174`。验证用 `npm test`。
 
-## 当前功能
+## 在聊天里用
 
-- 在明确配置的扫描根目录里识别项目边界。
-- 将资产拆成原始材料、成品、工程文件、可重建缓存。
-- 空间只给估算范围与置信度，不把逻辑体积写成实际释放。
-- 静态登记 Skills、MCP 配置入口、CLI 和 Agent 安装位置。
-- Obsidian、iCloud、照片库、Time Machine、Codex 官方缓存、`.env` 与密钥文件命中即跳过。
-- 五个本地页面：总览、项目、空间、能力、记录。
-- Dry-run 核对抽屉可导出 JSON，执行按钮在 V0.1 永久锁定。
+共享 Skill 在 `skills/project-closeout/SKILL.md`。将这个目录链接到 Codex 和 Claude Code 的技能目录，两边就能调用同一份脚本。开工优先复用工具和下载缓存，各项目保留锁文件与版本边界。试排、预览和临时导出集中放入本次任务的草稿目录。
 
-## 运行
+- `node server/cli.mjs project "/任务绝对路径"` 输出中文清单。指定任意已登记根目录下的任务，范围止于这个文件夹。加 `--plan "/临时路径/清单.json"` 可以冻结当时的文件身份，供确认后回收。
+- `node server/cli.mjs recycle "/临时路径/清单.json" --confirmed "选中的相对路径"` 仅供用户验收最终稿、逐项确认后调用。目标变动、工作树有修改、上游未知或有未推送提交时停止。回收记录位于系统废纸篓对应的“项目收尾”目录，按原目录结构保存。移入时实际释放为零。
+- `node server/cli.mjs inventory` 登记 Skill、MCP 和常用命令。实体路径相同的 Skill 合并使用方，独立副本分别登记。没有证据的版本与权限保留为未知。
+- `node server/cli.mjs weekly` 读取本机安装信息，向已登记的公开来源查询元数据。GitHub 的说明内容不同可能来自本地修改，只列为需核对。周报固定保存于 `~/Library/Application Support/Keepstate/weekly.json`。扫描和周检不会启动第三方 MCP、执行升级或清理项目。
 
-```bash
-npm install
-npm run dev
-```
+## 两个版本
 
-- 界面：`http://127.0.0.1:4173`
-- 只读扫描服务：`http://127.0.0.1:4174`
+当前工作名为 Keepstate（留态）。通用版在 `main` 开发，包含本机工作台、项目收尾 Skill、扫描器和周检。私人版在 `personal` 维护，沿用通用代码，并在 `site/` 保存私人 GPT 站点的前端与发布配置。通用功能可从 `main` 合入 `personal`。发布开源版时只推送 `main`。
 
-生产式本地运行：
+## 本机配置与私人站点
 
-```bash
-npm run build
-npm start
-```
+`keepstate.config.json` 提供公共默认值。把自己的 `scanRoots` 和任务放在被 Git 忽略的 `keepstate.local.json`。可配置 `tasks: [{"root":"~/Desktop/课题/汇报","keep":["投屏版.pptx"]}]`。keep 指定需要保留的版本，支持与显式命名的其他终稿并列比对。文件名无法证明作者交付意向，版本、备份和试做都先列供核对。
 
-然后打开 `http://127.0.0.1:4174`。
-
-在 macOS 上也可以双击 `启动留态.command`。它只绑定本机 `127.0.0.1`，启动成功后会自动打开浏览器；不会暴露到局域网。
-
-## 扫描范围
-
-公开默认值在 `keepstate.config.json`。复制 `keepstate.local.example.json` 为 `keepstate.local.json` 后填写私人设置；该文件已经加入 `.gitignore`。默认只扫描 `~/Desktop` 下最多三层的项目边界；能力登记读取 `~/.codex/skills` 和 `~/.agents/skills` 的静态目录信息。
-
-扫描器不调用 `child_process`，不会执行 `git`、`--version`、MCP 或 Agent。Git 工作区无法靠静态文件可靠判断时会显示“未验证”，并阻止未来执行。
-
-## 验证
-
-```bash
-npm test
-npm run build
-```
+私人 GPT 站点使用 `/api/brief` 导出的摘要，只有数量和时间。真实路径、稿件、讲稿及工具配置保存在本机。站点注明摘要时间；可导入最新摘要在浏览器查看。

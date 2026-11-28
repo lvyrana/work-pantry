@@ -2,6 +2,8 @@ import { createServer } from 'node:http'
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { publicBrief } from './brief.mjs'
+import { readWeekly } from './weekly.mjs'
 import { createSnapshot } from './scanner.mjs'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -39,7 +41,16 @@ async function staticFile(response, urlPath) {
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://${host}:${port}`)
-  if (url.pathname === '/api/health') return json(response, 200, { ok: true, mode: 'local-read-only', version: '0.1.0' })
+  if (request.headers.host !== host+':'+port && request.headers.host !== 'localhost:'+port) return json(response,403,{error:'仅限本机'})
+  if (request.method !== 'GET' && request.method !== 'HEAD') return json(response,405,{error:'只读'})
+  if (url.pathname === '/api/weekly') return json(response,200,await readWeekly())
+  if (url.pathname === '/api/brief') {
+    try {
+      response.setHeader('content-disposition','attachment; filename="keepstate-brief.json"')
+      return json(response,200,publicBrief(await snapshot(),await readWeekly()))
+    } catch { return json(response,500,{error:'扫描失败'}) }
+  }
+  if (url.pathname === '/api/health') return json(response, 200, { ok: true, mode: 'local-read-only', version: '0.2.0' })
   if (url.pathname === '/api/snapshot') {
     try { return json(response, 200, await snapshot(url.searchParams.get('refresh') === '1')) }
     catch (error) { return json(response, 500, { error: error instanceof Error ? error.message : 'scan failed' }) }

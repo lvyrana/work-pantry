@@ -1,5 +1,6 @@
-import { access, readFile, readdir, stat } from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { inventory } from './registry.mjs'
+import { realpathSync } from 'node:fs'
 import { hostname, homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +9,7 @@ import { createHash } from 'node:crypto'
 const projectDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const DEFAULT_CONFIG = {
   scanRoots: ['~/Desktop'],
-  capabilityRoots: ['~/.codex/skills', '~/.agents/skills'],
+  capabilityRoots: ['~/.codex/skills', '~/.agents/skills', '~/.claude/skills'],
   explicitExcludedRoots: ['~/Library/Mobile Documents', '~/Pictures/Photos Library.photoslibrary', '~/.codex/plugins/cache'],
   maxProjectDepth: 3,
   maxProjects: 80,
@@ -25,32 +26,47 @@ const cacheNames = new Map([
 ])
 const deliverableExtensions = new Set(['.pptx', '.docx', '.pdf', '.mp4', '.mov', '.xlsx', '.key'])
 const rawExtensions = new Set(['.jpg', '.jpeg', '.heic', '.raw', '.wav', '.aiff', '.psd', '.ai'])
+const officeOutputs = new Set(['.pptx', '.pdf', '.docx', '.xlsx'])
+const rawDirectory = /(^|\/)(素材|原始素材|原始|原稿|raw|sources?|assets?)(\/|$)/i
+const finalDirectory = /(^|\/)(成品|已交付|final|deliverables?)(\/|$)/i
+const finalLabel = /终稿|终版|最终版|定稿|(?:^|[ _.\-])final(?:[ _.\-]|$)/i
+
+function reviewKind(name, ext) {
+  if (!officeOutputs.has(ext)) return null
+  if (/备份|(?:^|[ _.\-])backup(?:[ _.\-]|$)/i.test(name)) return '修改前备份'
+  if (/预览|试看|试做|检查版|(?:^|[ _.\-])preview(?:[ _.\-]|$)/i.test(name)) return '预览与试做'
+  if (!finalLabel.test(name) && /初稿|草稿|(?:^|[^a-z0-9])v\d+(?:\.\d+)*(?=$|[^a-z0-9])/i.test(name)) return '版本稿'
+  return null
+}
 const forbiddenBasenames = new Set(['.env', '.env.local', '.env.production', '.env.development', '.git', '.ssh', '.gnupg'])
 const forbiddenExtensions = new Set(['.pem', '.key', '.p12', '.pfx'])
 
 const expand = value => path.resolve(value.replace(/^~(?=\/|$)/, homedir()))
-const normalize = value => path.resolve(expand(value))
+const normalize = value => {
+  const p = expand(value)
+  try { return realpathSync.native(p) } catch { return p }
+}
 const within = (target, root) => target === root || target.startsWith(`${root}${path.sep}`)
 const safeId = value => createHash('sha1').update(value).digest('hex').slice(0, 12)
-const exists = async target => access(target, constants.F_OK).then(() => true).catch(() => false)
+
 
 export async function loadConfig() {
   try {
     const parsed = JSON.parse(await readFile(path.join(projectDir, 'keepstate.config.json'), 'utf8'))
     let local = {}
     try { local = JSON.parse(await readFile(path.join(projectDir, 'keepstate.local.json'), 'utf8')) } catch {}
-    return { ...DEFAULT_CONFIG, ...parsed, ...local }
+    return { ...DEFAULT_CONFIG, ...parsed, ...local, explicitExcludedRoots: [...new Set([...DEFAULT_CONFIG.explicitExcludedRoots, ...(parsed.explicitExcludedRoots ?? []), ...(local.explicitExcludedRoots ?? [])])] }
   } catch {
     return DEFAULT_CONFIG
   }
 }
 
-function createGuard(config) {
+export function createGuard(config) {
   const explicit = config.explicitExcludedRoots.map(normalize)
   const matched = new Set()
 
   const classify = target => {
-    const absolute = normalize(target)
+    const absolute = path.resolve(target)
     const base = path.basename(absolute)
     const lower = absolute.toLowerCase()
     if (explicit.some(root => within(absolute, root))) return 'explicit'
@@ -108,13 +124,15 @@ async function discoverProjects(root, config, guard, depth = 0, found = []) {
 async function sizeTree(target, guard, counter, maxFiles) {
   if (counter.count >= maxFiles || guard.excluded(target)) return { bytes: 0, latest: 0 }
   let info
-  try { info = await stat(target) } catch { return { bytes: 0, latest: 0 } }
+  try { info = await lstat(target) } catch { return { bytes: 0, latest: 0 } }
+  if (info.isSymbolicLink()) return { bytes: 0, latest: 0 }
   if (info.isFile()) {
     counter.count += 1
     return { bytes: info.size, latest: info.mtimeMs }
   }
   if (!info.isDirectory()) return { bytes: 0, latest: info.mtimeMs }
   const entries = await safeReadDir(target, guard)
+  if (entries.some(entry => entry.name === '.obsidian')) { guard.mark('obsidian'); return { bytes: 0, latest: 0 } }
   let bytes = 0
   let latest = info.mtimeMs
   for (const entry of entries) {
@@ -128,22 +146,28 @@ async function sizeTree(target, guard, counter, maxFiles) {
   return { bytes, latest }
 }
 
-async function inspectProject(root, config, guard) {
+async function inspectProject(root, config, guard, task = null) {
+  const retained = new Set(task?.keep ?? [])
+  const originals = [], sources = [], workingFiles = []
+  let incomplete = false
   const entries = await safeReadDir(root, guard)
   const names = new Set(entries.map(entry => entry.name))
   const lockfiles = entries.filter(entry => entry.isFile() && lockfileNames.has(entry.name)).map(entry => entry.name)
   const runtimePinned = entries.find(entry => entry.isFile() && runtimePinNames.has(entry.name))?.name ?? null
   const cachePaths = []
   const deliverablePaths = []
+  const reviewFiles = []
+  let reviewBytes = 0
   const counters = { raw: 0, deliverables: 0, workspace: 0, cache: 0, latest: 0 }
   const counter = { count: 0 }
 
   async function walk(current, relative = '', depth = 0) {
-    if (counter.count >= config.maxFilesPerProject || guard.excluded(current) || depth > 10) return
-    const children = await safeReadDir(current, guard)
+    if (guard.excluded(current)) return
+    if (counter.count >= config.maxFilesPerProject || depth > 10) { incomplete = true; return }
+    const children = await readdir(current,{withFileTypes:true}).catch(() => {incomplete=true;return []})
     if (children.some(child => child.name === '.obsidian')) { guard.mark('obsidian'); return }
     for (const child of children) {
-      if (counter.count >= config.maxFilesPerProject) break
+      if (counter.count >= config.maxFilesPerProject) { incomplete = true; break }
       const absolute = path.join(current, child.name)
       if (guard.excluded(absolute)) continue
       const rel = path.join(relative, child.name)
@@ -155,27 +179,41 @@ async function inspectProject(root, config, guard) {
         continue
       }
       if (child.isDirectory()) {
-        if (child.name === '.git' || child.name.startsWith('.')) continue
+        if (child.name.startsWith('.') && !['.work','.drafts'].includes(child.name)) continue
         await walk(absolute, rel, depth + 1)
         continue
       }
+      if (!child.isFile()) continue
       counter.count += 1
       let info
       try { info = await stat(absolute) } catch { continue }
       counters.latest = Math.max(counters.latest, info.mtimeMs)
       const ext = path.extname(child.name).toLowerCase()
       const isDeliverable = deliverableExtensions.has(ext) || /(^|\/)(成品|成果|final|output|deliverables?)(\/|$)/i.test(rel)
-      const isRaw = rawExtensions.has(ext) || /(^|\/)(素材|原始|raw|source|assets?)(\/|$)/i.test(rel)
-      if (isDeliverable) {
+      const isRaw = rawDirectory.test(relative) || (rawExtensions.has(ext) && !/(?:^|\/)(?:草稿|预览|renders?|previews?|\.work)(?:\/|$)/i.test(relative))
+      const protectedFile = retained.has(rel) || finalDirectory.test(relative)
+      const file = { path: rel, logicalBytes: info.size, mtimeMs: info.mtimeMs, ino: String(info.ino), dev: String(info.dev) }
+      const draftDir = /(^|\/)(草稿|试排|渲染预览|previews?|renders?|\.work|\.drafts)(\/|$)/i.test(relative)
+      const printable = ['.png','.jpg','.jpeg','.webp','.pdf','.mp4'].includes(ext)
+      const kind = !protectedFile && !isRaw && (reviewKind(child.name, ext) || (draftDir && printable ? '预览与试做' : null))
+      if (task && isRaw) originals.push(file)
+      else if (task && !kind && !protectedFile && !isDeliverable) workingFiles.push(file)
+      if (task && /讲稿|演讲|开场|交接说明/.test(child.name)) sources.push(file)
+      if (isRaw) counters.raw += info.size
+      else if (kind) {
+        reviewBytes += info.size
+        reviewFiles.push({ ...file, kind })
+      } else if (isDeliverable || protectedFile) {
         counters.deliverables += info.size
-        if (deliverablePaths.length < 8) deliverablePaths.push({ path: rel, exists: true, sizeBytes: info.size })
-      } else if (isRaw) counters.raw += info.size
+        deliverablePaths.push({ path: rel, exists: true, sizeBytes: info.size, flaggedFinal: protectedFile || finalLabel.test(child.name), pinned: retained.has(rel), time: info.mtimeMs })
+      }
       else counters.workspace += info.size
     }
   }
   await walk(root)
 
-  const minBytes = Math.round(counters.cache * .76)
+  deliverablePaths.sort((a,b) => Number(b.pinned) - Number(a.pinned) || Number(b.flaggedFinal) - Number(a.flaggedFinal) || b.time - a.time)
+  reviewFiles.sort((a,b) => b.logicalBytes - a.logicalBytes)
   const idleDays = (Date.now() - (counters.latest || Date.now())) / 864e5
   const isRepo = names.has('.git')
   const workingTree = isRepo ? 'unknown' : 'not_applicable'
@@ -188,98 +226,56 @@ async function inspectProject(root, config, guard) {
 
   return {
     id: safeId(root), name: path.basename(root), rootPath: root.replace(homedir(), '~'), detectedAgents: agents,
-    lifecycleStatus, lastActiveAt: new Date(counters.latest || Date.now()).toISOString(), deliverablePaths,
+    lifecycleStatus, lastActiveAt: new Date(counters.latest || Date.now()).toISOString(), isTask: Boolean(task), incomplete: incomplete || counter.count >= config.maxFilesPerProject, originals, sources, workingFiles, deliverablePaths: task ? deliverablePaths : deliverablePaths.slice(0, 8), documentCount: deliverablePaths.length,
     lockfiles, runtimePinned, reconstructTier: lockfiles.length ? 'theoretical_unverified' : 'not_reconstructible',
     git: { isRepo, workingTree, dirtyFileCount: null, unpushedCommits: null, remoteVerification: 'unverified' },
     blockReasons,
     assets: {
       rawMaterialsBytes: counters.raw,
+      reviewBytes, reviewFiles,
       deliverablesBytes: counters.deliverables,
       workspaceCodeBytes: counters.workspace,
       reconstructibleCacheLogicalBytes: counters.cache,
       reconstructibleCacheFreeable: {
-        minBytes, maxBytes: counters.cache, confidence: counters.cache ? 'medium' : 'low',
-        rationale: counters.cache ? '按静态缓存类型估算；APFS 共享块未实测' : '未识别到标准缓存目录',
+        minBytes: 0, maxBytes: counters.cache, confidence: 'low',
+        rationale: '仅记录缓存文件逻辑大小，独占磁盘空间未测量',
       },
       cachePaths,
     },
   }
 }
 
-async function inspectSkills(roots, guard) {
-  const capabilities = []
-  const seen = new Set()
-  for (const rootValue of roots) {
-    const root = expand(rootValue)
-    const entries = await safeReadDir(root, guard)
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith('.') || seen.has(entry.name)) continue
-      const skillPath = path.join(root, entry.name)
-      const skillFile = path.join(skillPath, 'SKILL.md')
-      if (!(await exists(skillFile))) continue
-      seen.add(entry.name)
-      let declaredVersion = null
-      try {
-        const head = (await readFile(skillFile, 'utf8')).slice(0, 4096)
-        declaredVersion = head.match(/^version:\s*['"]?([^'"\n]+)['"]?/m)?.[1]?.trim() ?? null
-      } catch {}
-      const children = await safeReadDir(skillPath, guard)
-      capabilities.push({
-        id: `skill-${safeId(skillPath)}`, name: entry.name, kind: 'skill', configPath: skillPath.replace(homedir(), '~'),
-        declaredVersion, usedBy: root.includes('.agents') ? ['共享 Agent'] : ['Codex'], hasLocalModifications: false,
-        permissions: {
-          network: 'unknown_static', fileWrite: 'unknown_static', secretsEnvRef: false,
-          executableScripts: children.some(child => child.name === 'scripts' && child.isDirectory()),
-          dataScopeNote: '仅静态登记；未执行脚本或网络探针',
-        },
-      })
-    }
+export async function taskReport(target, suppliedConfig) {
+  const config = suppliedConfig ?? await loadConfig()
+  const root = await realpath(expand(target))
+  const guard = createGuard(config)
+  if (!config.scanRoots.some(p => within(root, normalize(p)) && root !== normalize(p))) throw Error('请选择已登记范围内的一个任务文件夹')
+  for (let p=root; p!==path.dirname(p); p=path.dirname(p)) {
+    if (guard.excluded(p) || await stat(path.join(p,'.obsidian')).then(()=>true,()=>false)) throw Error('这个目录在保护范围内')
   }
-  return capabilities
-}
-
-async function inspectKnownTools() {
-  const known = [
-    ['Codex', 'agent', '/Applications/Codex.app', ['Codex']],
-    ['Antigravity', 'agent', '/Applications/Antigravity.app', ['Antigravity']],
-    ['Hermes', 'agent', '/Applications/Hermes.app', ['Hermes']],
-    ['AWS Quick', 'agent', '/Applications/Amazon Quick.app', ['AWS Quick']],
-    ['Codex CLI', 'cli', '/opt/homebrew/bin/codex', ['Codex']],
-    ['Claude Code', 'cli', '/opt/homebrew/bin/claude', ['Claude Code']],
-    ['Node.js', 'cli', '/opt/homebrew/bin/node', ['本机项目']],
-  ]
-  const records = []
-  for (const [name, kind, target, usedBy] of known) {
-    if (!(await exists(target))) continue
-    records.push({
-      id: `${kind}-${safeId(target)}`, name, kind, configPath: target, declaredVersion: null, usedBy,
-      hasLocalModifications: false,
-      permissions: { network: 'unknown_static', fileWrite: 'unknown_static', secretsEnvRef: false, executableScripts: kind === 'cli', dataScopeNote: '仅确认安装路径存在；未运行版本命令' },
-    })
-  }
-  const mcpConfig = path.join(homedir(), '.codex', 'config.toml')
-  if (await exists(mcpConfig)) records.push({
-    id: 'mcp-codex-config', name: 'Codex MCP 配置', kind: 'mcp', configPath: '~/.codex/config.toml', declaredVersion: null, usedBy: ['Codex'],
-    hasLocalModifications: false,
-    permissions: { network: 'unknown_static', fileWrite: 'unknown_static', secretsEnvRef: false, executableScripts: false, dataScopeNote: '为避免凭证泄漏，V0.1 不读取配置正文' },
-  })
-  return records
+  if (!(await stat(root)).isDirectory()) throw Error('需要一个任务文件夹')
+  const task = (config.tasks ?? []).find(t => normalize(t.root) === root) ?? {}
+  return inspectProject(root,config,guard,task)
 }
 
 export async function createSnapshot(inputConfig) {
   const startedAt = Date.now()
   const config = { ...DEFAULT_CONFIG, ...(inputConfig ?? await loadConfig()) }
   const guard = createGuard(config)
-  const roots = config.scanRoots.map(expand)
+  const roots = config.scanRoots.map(normalize)
   const discovered = []
   for (const root of roots) await discoverProjects(root, config, guard, 0, discovered)
   const projects = []
-  for (const root of discovered) projects.push(await inspectProject(root, config, guard))
-  const capabilities = [
-    ...await inspectSkills(config.capabilityRoots, guard),
-    ...await inspectKnownTools(),
-  ]
-  const logicalTotalBytes = projects.reduce((sum, project) => sum + project.assets.rawMaterialsBytes + project.assets.deliverablesBytes + project.assets.workspaceCodeBytes + project.assets.reconstructibleCacheLogicalBytes, 0)
+  const taskRoots = (config.tasks ?? []).map(t => normalize(t.root))
+  for (const task of config.tasks ?? []) projects.push(await taskReport(task.root,config))
+  for (const root of discovered) {
+    if (taskRoots.some(t => within(root,t))) continue
+    const projectGuard = createGuard({ ...config, explicitExcludedRoots: [...config.explicitExcludedRoots, ...taskRoots] })
+    projects.push(await inspectProject(root,config,projectGuard))
+    for (const rule of projectGuard.matched) guard.matched.add(rule)
+  }
+  const capabilities = await inventory(config.capabilityRoots, guard)
+  const logicalTotalBytes = projects.reduce((sum, project) => sum + project.assets.rawMaterialsBytes + project.assets.deliverablesBytes + project.assets.reviewBytes + project.assets.workspaceCodeBytes + project.assets.reconstructibleCacheLogicalBytes, 0)
   const minBytes = projects.reduce((sum, project) => sum + project.assets.reconstructibleCacheFreeable.minBytes, 0)
   const maxBytes = projects.reduce((sum, project) => sum + project.assets.reconstructibleCacheFreeable.maxBytes, 0)
   const rules = [
@@ -296,7 +292,7 @@ export async function createSnapshot(inputConfig) {
     exclusionRules: rules.map(([ruleId, label, patterns]) => ({ ruleId, label, patterns, active: true, matchedEntrySkipped: guard.matched.has(ruleId) || (ruleId === 'obsidian' && guard.matched.has('explicit')) })),
     spaceLedger: {
       logicalTotalBytes,
-      estimatedFreeable: { minBytes, maxBytes, confidence: maxBytes ? 'medium' : 'low', rationale: '标准缓存目录逻辑体积的保守区间；APFS 独占块未实测' },
+      estimatedFreeable: { minBytes, maxBytes, confidence: 'low', rationale: '缓存文件逻辑大小，独占磁盘空间未测量' },
       trashedBytes: 0,
       verifiedFreedBytes: 0,
     },
