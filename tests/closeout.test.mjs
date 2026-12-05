@@ -5,7 +5,7 @@ import path from 'node:path'
 import {tmpdir} from 'node:os'
 import {createSnapshot, taskReport} from '../server/scanner.mjs'
 import {publicBrief} from '../server/brief.mjs'
-import {recycle} from '../server/closeout.mjs'
+import {markdown, recycle} from '../server/closeout.mjs'
 import {compareVersion} from '../server/weekly.mjs'
 test('task boundaries, kept version and protected originals survive independently of project discovery',async()=>{
   const dir=await mkdtemp(path.join(tmpdir(),'closeout-'))
@@ -50,5 +50,56 @@ test('confirmation uses frozen file identity, protects retained files, and recor
     assert.equal(await readFile(files[0].destination,'utf8'),'changed')
     assert.equal(await readFile(path.join(root,final),'utf8'),'keep')
     await assert.rejects(readFile(path.join(root,preview)),{code:'ENOENT'})
+  } finally {await rm(dir,{recursive:true,force:true})}
+})
+
+test('process folders summarize cleanly, block mixed/protected folders, and recycle pure folders safely',async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'closeout-folder-'))
+  try {
+    const root=path.join(dir,'汇报任务'),trash=path.join(dir,'模拟废纸篓'),plan=path.join(dir,'plan.json')
+    await mkdir(path.join(root,'渲染预览','sub'),{recursive:true})
+    await mkdir(path.join(root,'草稿'),{recursive:true})
+    await mkdir(path.join(root,'临时'),{recursive:true})
+    await mkdir(trash,{recursive:true})
+    await writeFile(path.join(root,'汇报_最终版.pptx'),'final')
+    await writeFile(path.join(root,'渲染预览','p1.png'),'1111')
+    await writeFile(path.join(root,'渲染预览','sub','p2.pdf'),'22222')
+    await writeFile(path.join(root,'渲染预览','render.log'),'333')
+    await writeFile(path.join(root,'草稿','试排.png'),'444')
+    await writeFile(path.join(root,'草稿','汇报_终稿.pptx'),'keep-me')
+    await writeFile(path.join(root,'临时','preview.png'),'555')
+    await writeFile(path.join(root,'临时','.env'),'SECRET=1')
+
+    const config={scanRoots:[dir],tasks:[],explicitExcludedRoots:[],maxFilesPerProject:100}
+    const report=await taskReport(root,config)
+    const pure=report.assets.reviewFolders.find(f=>f.path==='渲染预览')
+    const mixed=report.assets.reviewFolders.find(f=>f.path==='草稿')
+    const guarded=report.assets.reviewFolders.find(f=>f.path==='临时')
+    assert.equal(pure.safeToRecycleWhole,true)
+    assert.equal(pure.fileCount,3)
+    assert.equal(mixed.safeToRecycleWhole,false)
+    assert.equal(mixed.retainedCount,1)
+    assert.equal(guarded.safeToRecycleWhole,false)
+    assert.equal(guarded.retainedCount,1)
+
+    const md=markdown(report)
+    assert.match(md,/## 过程文件夹（优先复核）/)
+    assert.match(md,/- 渲染预览\/ · 3 份/)
+    assert.match(md,/- 草稿\/ · 1 份过程稿.*另含 1 份保留\/工作文件/)
+    assert.doesNotMatch(md,/- 渲染预览\/p1\.png/)
+
+    await writeFile(plan,JSON.stringify(report))
+    const options={config,trash}
+    await assert.rejects(recycle(plan,['草稿'],true,options),/禁止整夹回收/)
+    await assert.rejects(recycle(plan,['临时'],true,options),/禁止整夹回收/)
+
+    const manifest=await recycle(plan,['渲染预览/','草稿/试排.png'],true,options)
+    const {readFile,stat}=await import('node:fs/promises')
+    const journal=JSON.parse(await readFile(manifest,'utf8'))
+    assert.equal(journal.files.length,4)
+    assert.deepEqual(journal.folders,['渲染预览'])
+    await assert.rejects(stat(path.join(root,'渲染预览')),{code:'ENOENT'})
+    assert.equal(await readFile(path.join(root,'草稿','汇报_终稿.pptx'),'utf8'),'keep-me')
+    assert.equal(await readFile(path.join(root,'临时','.env'),'utf8'),'SECRET=1')
   } finally {await rm(dir,{recursive:true,force:true})}
 })

@@ -9,7 +9,7 @@ import { createSnapshot } from './scanner.mjs'
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const dist = path.join(root, 'dist')
 const host = '127.0.0.1'
-const port = Number(process.env.KEEPSTATE_PORT || 4174)
+const port = Number(process.env.WORK_PANTRY_PORT || process.env.KEEPSTATE_PORT || 4174)
 const mime = new Map([['.html', 'text/html; charset=utf-8'], ['.js', 'text/javascript; charset=utf-8'], ['.css', 'text/css; charset=utf-8'], ['.json', 'application/json; charset=utf-8'], ['.svg', 'image/svg+xml'], ['.png', 'image/png']])
 let cached = null
 let cachedAt = 0
@@ -46,7 +46,7 @@ const server = createServer(async (request, response) => {
   if (url.pathname === '/api/weekly') return json(response,200,await readWeekly())
   if (url.pathname === '/api/brief') {
     try {
-      response.setHeader('content-disposition','attachment; filename="keepstate-brief.json"')
+      response.setHeader('content-disposition','attachment; filename="work-pantry-brief.json"')
       return json(response,200,publicBrief(await snapshot(),await readWeekly()))
     } catch { return json(response,500,{error:'扫描失败'}) }
   }

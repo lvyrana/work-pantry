@@ -1,24 +1,78 @@
-# Work Pantry（AI 工具盘点与项目收尾）
+# Work Pantry
 
-让项目从开工就放好草稿。验收时，按这一次任务找交付稿、原始素材、可编辑文件和待复核的过程稿。每周记录工具版本、重复安装和缓存变化。
+本机只读扫描与 AI 协作项目收尾工具：在项目基本收工时，列出哪些是**过程文件夹**、哪些是建议可移入废纸篓的**中间文件**，同时按周盘点本机 Skill、MCP、命令行工具与缓存增长。
 
-双击 macOS 上的 `启动 Work Pantry.command` 打开本机工作台。命令行也可以运行 `npm install`、`npm run build`、`npm start`，地址为 `http://127.0.0.1:4174`。验证用 `npm test`。
+## 解决什么问题
 
-## 在聊天里用
+- **中间文件越积越多**：AI 辅助制作 PPT、文档、配图、视频或代码时，目录里很快堆满 `草稿/`、`渲染预览/`、`previews/`、`*_预览.pdf`、`*_备份.pptx`。Work Pantry 按任务目录自动区分交付稿、原始素材、过程文件夹与散落过程稿，避免误删源稿。
+- **过程文件夹先汇总、再安全回收**：区分**纯过程文件夹**（建议整夹移入废纸篓）与**混合文件夹**（混入终稿、讲稿、素材或脚本，禁止整夹删除），确认回收时逐文件校验冻结的 `inode / size / mtime` 与 Git 洁净状态。
+- **跨工具能力盘点**：登记本机多个 AI 工具目录中的 Skill、MCP 与常用命令，标记重复副本与单周增长超过 100 MB 的缓存目录。
 
-共享 Skill 在 `skills/project-closeout/SKILL.md`。将这个目录链接到 Codex 和 Claude Code 的技能目录，两边就能调用同一份脚本。开工优先复用工具和下载缓存，各项目保留锁文件与版本边界。试排、预览和临时导出集中放入本次任务的草稿目录。
+## 快速开始
 
-- `node server/cli.mjs project "/任务绝对路径"` 输出中文清单。指定任意已登记根目录下的任务，范围止于这个文件夹。加 `--plan "/临时路径/清单.json"` 可以冻结当时的文件身份，供确认后回收。
-- `node server/cli.mjs recycle "/临时路径/清单.json" --confirmed "选中的相对路径"` 仅供用户验收最终稿、逐项确认后调用。目标变动、工作树有修改、上游未知或有未推送提交时停止。回收记录位于系统废纸篓对应的“项目收尾”目录，按原目录结构保存。移入时实际释放为零。
-- `node server/cli.mjs inventory` 登记 Skill、MCP 和常用命令。实体路径相同的 Skill 合并使用方，独立副本分别登记。没有证据的版本与权限保留为未知。
-- `node server/cli.mjs weekly` 读取本机安装信息，向已登记的公开来源查询元数据。GitHub 的说明内容不同可能来自本地修改，只列为需核对。周报固定保存于 `~/Library/Application Support/Keepstate/weekly.json`。扫描和周检不会启动第三方 MCP、执行升级或清理项目。
+需要 Node.js 20+（推荐 22+）。
 
-## 两个版本
+```bash
+npm install
+npm run build
+npm start
+```
 
-Work Pantry 的开源版在 `main` 开发，包含本机工作台、项目收尾 Skill、扫描器和周检。私人版在 `personal` 维护，沿用通用代码，并在 `site/` 保存私人 GPT 站点的前端与发布配置。通用功能可从 `main` 合入 `personal`。发布开源版时只推送 `main`。
+打开 `http://127.0.0.1:4174` 查看本机工作台，或在 macOS 上直接双击 `启动 Work Pantry.command`。运行测试：
 
-## 本机配置与私人站点
+```bash
+npm test
+```
 
-`keepstate.config.json` 提供公共默认值。把自己的 `scanRoots` 和任务放在被 Git 忽略的 `keepstate.local.json`。可配置 `tasks: [{"root":"~/Desktop/课题/汇报","keep":["投屏版.pptx"]}]`。keep 指定需要保留的版本，支持与显式命名的其他终稿并列比对。文件名无法证明作者交付意向，版本、备份和试做都先列供核对。
+## 在 AI 对话窗口里直接使用（Agent Skill）
 
-私人 GPT 站点使用 `/api/brief` 导出的摘要，只有数量和时间。真实路径、稿件、讲稿及工具配置保存在本机。站点注明摘要时间；可导入最新摘要在浏览器查看。
+共享 Skill 位于 [skills/project-closeout/SKILL.md](skills/project-closeout/SKILL.md)。将该目录软链到你的 AI 助手技能目录（如 `~/.agents/skills/project-closeout`、`~/.codex/skills/project-closeout` 或 `~/.claude/skills/project-closeout`），即可在当前对话窗口完成收工核对与回收。
+
+### CLI 命令
+
+```bash
+# 1. 生成某个任务目录的中文收尾核对单，并冻结文件快照供确认后回收
+node server/cli.mjs project "/任务绝对路径" --plan "/tmp/closeout-plan.json"
+
+# 2. 用户确认后，按纯过程文件夹名或单个文件相对路径安全移入系统废纸篓
+node server/cli.mjs recycle "/tmp/closeout-plan.json" --confirmed "渲染预览" "报告_预览.pdf"
+
+# 3. 盘点本机已安装的 Skill、MCP 与常用命令
+node server/cli.mjs inventory
+
+# 4. 每周工具版本、重复 Skill 与缓存增长体检
+node server/cli.mjs weekly
+```
+
+## 安全边界
+
+- **默认只读**：扫描、工作台浏览与周检不会修改项目文件、不会启动第三方 MCP、也不会自动升级工具。
+- **隐私与重要目录硬排除**：默认跳过 `.obsidian` 笔记库、`~/Library/Mobile Documents`（iCloud）、照片库、Time Machine、`.env*` 与密钥文件（`.pem` / `.key` / `.p12` / `.pfx`）。
+- **回收可逆且有硬拦截**：
+  - 仅允许回收冻结核对单中未发生变更的过程稿或纯过程文件夹；
+  - 遇到未提交改动或未推送提交的 Git 仓库直接停止；
+  - 所有文件按原目录结构移入系统废纸篓 `项目收尾-YYYY-MM-DD-*` 并附带 `回收清单.json`，可随时还原（移入废纸篓时实际释放磁盘空间为 `0 B`）。
+
+## 配置说明
+
+- 公共默认配置在 [work-pantry.config.json](work-pantry.config.json)。
+- 如需自定义扫描目录、排除目录或固定保留版本，复制 [work-pantry.local.example.json](work-pantry.local.example.json) 为 `work-pantry.local.json`（已被 `.gitignore` 忽略，不会被提交）：
+
+```json
+{
+  "scanRoots": ["~/Desktop"],
+  "tasks": [
+    {
+      "root": "~/Desktop/示例项目/汇报",
+      "keep": ["汇报_投屏版.pptx"]
+    }
+  ]
+}
+```
+
+- 环境变量 `WORK_PANTRY_PORT` 可修改本机服务端口（默认 `4174`）。
+- 周报默认保存于 `~/Library/Application Support/WorkPantry/weekly.json`。
+
+## 协议
+
+[MIT License](LICENSE) © 2026 lvyrana

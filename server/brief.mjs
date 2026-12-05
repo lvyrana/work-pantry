@@ -2,7 +2,7 @@
 export function publicBrief(snapshot, weekly) {
   const tasks=snapshot.projects.filter(p=>p.isTask)
   const count=kind=>tasks.reduce((n,p)=>n+p.assets.reviewFiles.filter(f=>f.kind===kind).length,0)
-  return {format:'keepstate-brief-v1',asOf:snapshot.scannedAt, tasks:tasks.length,
+  return {format:'work-pantry-brief-v1',asOf:snapshot.scannedAt, tasks:tasks.length,
     finalFiles:tasks.reduce((n,p)=>n+p.deliverablePaths.filter(f=>f.flaggedFinal).length,0),
     previews:count('预览与试做'),backups:count('修改前备份'),versions:count('版本稿'),
     skills:snapshot.capabilities.filter(r=>r.kind==='skill').length,mcp:snapshot.capabilities.filter(r=>r.kind==='mcp').length,

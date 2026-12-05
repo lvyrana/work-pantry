@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { createSnapshot } from '../server/scanner.mjs'
 
 test('scanner identifies cache without exposing excluded contents', async () => {
-  const fixture = await mkdtemp(path.join(tmpdir(), 'keepstate-fixture-'))
+  const fixture = await mkdtemp(path.join(tmpdir(), 'work-pantry-fixture-'))
   try {
     const project = path.join(fixture, 'demo-project')
     await mkdir(path.join(project, 'node_modules', 'pkg'), { recursive: true })

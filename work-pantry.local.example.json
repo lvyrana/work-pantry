@@ -1,7 +1,7 @@
 {
   "profile": {
-    "displayName": "我的留态",
-    "workspaceLabel": "私人工作台"
+    "displayName": "我的 Work Pantry",
+    "workspaceLabel": "本地工作台"
   },
   "scanRoots": ["~/Desktop"],
   "explicitExcludedRoots": [

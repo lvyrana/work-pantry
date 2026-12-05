@@ -1,8 +1,10 @@
 node_modules/
 dist/
+work-pantry.local.json
 keepstate.local.json
 *.local.json
 .DS_Store
+.work-pantry.log
 .keepstate.log
 playwright-report/
 test-results/

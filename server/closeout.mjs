@@ -2,13 +2,15 @@ import path from 'node:path'
 import { homedir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { realpath, lstat, mkdtemp, mkdir, rename, stat, readFile } from 'node:fs/promises'
+import { realpath, lstat, mkdtemp, mkdir, rename, rmdir, stat, readFile } from 'node:fs/promises'
 import { taskReport } from './scanner.mjs'
 import { savePrivate } from './weekly.mjs'
 const run = promisify(execFile)
 export const bytes = n => n>=1e6 ? (n/1e6).toFixed(1)+' MB' : n>=1000 ? (n/1000).toFixed(1)+' KB' : n+' B'
 export function markdown(report) {
-  const files = report.assets.reviewFiles
+  const files = report.assets.reviewFiles ?? []
+  const folders = report.assets.reviewFolders ?? []
+  const safeFolderPaths = new Set(folders.filter(f => f.safeToRecycleWhole).map(f => f.path))
   const text=['# '+report.name+' · 收尾核对单','',report.rootPath,'',...(report.incomplete?['扫描未完成，请核对可访问范围。','']:[])]
   function section(label, rows) {
     text.push('## '+label,'')
@@ -20,9 +22,23 @@ export function markdown(report) {
   section('讲稿和交接说明',report.sources)
   section('原始素材',report.originals)
   section('其他交付文件或可编辑源稿',report.deliverablePaths.filter(f=>!f.flaggedFinal && !report.sources.some(s=>s.path===f.path)))
+  text.push('## 过程文件夹（优先复核）','')
+  if (!folders.length) {
+    text.push('本次未发现。')
+  } else {
+    for (const f of folders) {
+      const detail = f.safeToRecycleWhole
+        ? `${f.fileCount} 份 · ${bytes(f.logicalBytes)} · ${f.recommendation}`
+        : `${f.fileCount} 份过程稿（${bytes(f.logicalBytes)}），另含 ${f.retainedCount} 份保留/工作文件（如：${f.retainedSamples.join('、')}）· ${f.recommendation}`
+      text.push(`- ${f.path}/ · ${detail}`)
+    }
+  }
+  text.push('')
+  const looseFiles = files.filter(f => !safeFolderPaths.has(f.processFolder))
   for (const kind of ['预览与试做','修改前备份','版本稿']) {
-    const rows=files.filter(f=>f.kind===kind)
-    section(kind+' · '+rows.length+' 份 · '+bytes(rows.reduce((n,r)=>n+r.logicalBytes,0)), rows)
+    const rows=looseFiles.filter(f=>f.kind===kind)
+    const label = safeFolderPaths.size ? `${kind}（过程文件夹外）` : kind
+    section(label+' · '+rows.length+' 份 · '+bytes(rows.reduce((n,r)=>n+r.logicalBytes,0)), rows)
   }
   section('工具缓存',report.assets.cachePaths)
   section('其他工作文件，原位保留',report.workingFiles.filter(f=>!report.sources.some(s=>s.path===f.path)))
@@ -46,8 +62,29 @@ export async function recycle(planPath, selected, confirmed, {config, trash = pa
   const root=await realpath(plan.rootPath.replace(/^~(?=\/)/,homedir()))
   const current=await taskReport(root, config)
   if(current.incomplete) throw Error('扫描不完整，已停止')
+  const expandedFiles = new Set()
+  const foldersToClean = new Set()
+  for (const rawRel of selected) {
+    const rel = rawRel.replace(/\/+$/, '')
+    const prevFolder = (plan.assets.reviewFolders ?? []).find(x => x.path === rel)
+    const nowFolder = (current.assets.reviewFolders ?? []).find(x => x.path === rel)
+    if (prevFolder || nowFolder) {
+      if (!prevFolder || !nowFolder || !prevFolder.safeToRecycleWhole || !nowFolder.safeToRecycleWhole) {
+        throw Error('过程文件夹含保留/工作文件或状态已变化，禁止整夹回收，请逐项核对')
+      }
+      const prevSet = [...prevFolder.files].sort()
+      const nowSet = [...nowFolder.files].sort()
+      if (prevSet.length !== nowSet.length || prevSet.some((f, i) => f !== nowSet[i])) {
+        throw Error('过程文件夹内容已变化，请重新生成核对单')
+      }
+      for (const f of nowSet) expandedFiles.add(f)
+      foldersToClean.add(rel)
+    } else {
+      expandedFiles.add(rel)
+    }
+  }
   const targets=[]
-  for (const rel of new Set(selected)) {
+  for (const rel of expandedFiles) {
     const previous=plan.assets.reviewFiles.find(x=>x.path===rel)
     const now=current.assets.reviewFiles.find(x=>x.path===rel)
     if (!now || !previous || now.ino!==previous.ino || now.dev!==previous.dev || now.logicalBytes!==previous.logicalBytes || now.mtimeMs!==previous.mtimeMs) throw Error('文件已变化或不属于本次过程稿，请重新核对')
@@ -59,7 +96,7 @@ export async function recycle(planPath, selected, confirmed, {config, trash = pa
   const trashDev=String((await stat(trash)).dev)
   if(targets.some(t=>t.dev!==trashDev)) throw Error('文件位于另一个卷，已停止')
   const dest=await mkdtemp(path.join(trash,'项目收尾-'+new Date().toISOString().slice(0,10)+'-'))
-  const journal={date:new Date().toISOString(),root,files:targets.map(t=>({...t,destination:path.join(dest,'文件',t.path),status:'待移入'}))}
+  const journal={date:new Date().toISOString(),root,folders:[...foldersToClean],files:targets.map(t=>({...t,destination:path.join(dest,'文件',t.path),status:'待移入'}))}
   const manifest=path.join(dest,'回收清单.json')
   await savePrivate(manifest,JSON.stringify(journal,null,2))
   for(const f of journal.files) {
@@ -68,6 +105,20 @@ export async function recycle(planPath, selected, confirmed, {config, trash = pa
     await mkdir(path.dirname(f.destination),{recursive:true})
     await rename(f.original,f.destination)
     f.status='已移入'; await savePrivate(manifest,JSON.stringify(journal,null,2))
+  }
+  const candidateDirs = new Set()
+  for (const f of journal.files) {
+    if (!foldersToClean.has(f.processFolder)) continue
+    let dir = path.dirname(f.original)
+    const folderAbs = path.join(root, f.processFolder)
+    while (dir === folderAbs || dir.startsWith(folderAbs + path.sep)) {
+      candidateDirs.add(dir)
+      if (dir === folderAbs) break
+      dir = path.dirname(dir)
+    }
+  }
+  for (const dir of [...candidateDirs].sort((a, b) => b.length - a.length)) {
+    try { await rmdir(dir) } catch {}
   }
   return manifest
 }

@@ -17,6 +17,17 @@ export interface GitTripletStatus {
   remoteVerification: 'unverified'
 }
 
+export interface ReviewFolderRecord {
+  path: string
+  fileCount: number
+  logicalBytes: number
+  retainedCount: number
+  retainedSamples: string[]
+  safeToRecycleWhole: boolean
+  recommendation: string
+  files: string[]
+}
+
 export interface ProjectRecord {
   id: string
   name: string
@@ -38,7 +49,8 @@ export interface ProjectRecord {
   blockReasons: string[]
   assets: {
     reviewBytes?: number
-    reviewFiles?: {path: string; kind: string; logicalBytes: number}[]
+    reviewFiles?: {path: string; kind: string; logicalBytes: number; processFolder?: string | null}[]
+    reviewFolders?: ReviewFolderRecord[]
     rawMaterialsBytes: number
     deliverablesBytes: number
     workspaceCodeBytes: number

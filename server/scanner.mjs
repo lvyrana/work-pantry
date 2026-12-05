@@ -30,6 +30,21 @@ const officeOutputs = new Set(['.pptx', '.pdf', '.docx', '.xlsx'])
 const rawDirectory = /(^|\/)(素材|原始素材|原始|原稿|raw|sources?|assets?)(\/|$)/i
 const finalDirectory = /(^|\/)(成品|已交付|final|deliverables?)(\/|$)/i
 const finalLabel = /终稿|终版|最终版|定稿|(?:^|[ _.\-])final(?:[ _.\-]|$)/i
+const processDirSegment = /^(草稿|试排|渲染预览|过程文件|过程稿|中间文件|临时|临时文件|tmp|temp|drafts?|previews?|renders?|scratch|staging|\.work|\.drafts)$/i
+const processFileExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.pdf', '.mp4', '.mov', '.tmp', '.temp', '.bak', '.log', '.html', '.htm'])
+
+function topProcessFolder(relative) {
+  if (!relative) return null
+  const segments = relative.split('/').filter(Boolean)
+  const prefix = []
+  for (const seg of segments) {
+    prefix.push(seg)
+    const joined = prefix.join('/')
+    if (rawDirectory.test(joined) || finalDirectory.test(joined)) return null
+    if (processDirSegment.test(seg)) return joined
+  }
+  return null
+}
 
 function reviewKind(name, ext) {
   if (!officeOutputs.has(ext)) return null
@@ -50,11 +65,18 @@ const within = (target, root) => target === root || target.startsWith(`${root}${
 const safeId = value => createHash('sha1').update(value).digest('hex').slice(0, 12)
 
 
+async function readJsonIfExists(filePath) {
+  try { return JSON.parse(await readFile(filePath, 'utf8')) } catch { return null }
+}
+
 export async function loadConfig() {
   try {
-    const parsed = JSON.parse(await readFile(path.join(projectDir, 'keepstate.config.json'), 'utf8'))
-    let local = {}
-    try { local = JSON.parse(await readFile(path.join(projectDir, 'keepstate.local.json'), 'utf8')) } catch {}
+    const parsed = await readJsonIfExists(path.join(projectDir, 'work-pantry.config.json'))
+      ?? await readJsonIfExists(path.join(projectDir, 'keepstate.config.json'))
+      ?? {}
+    const local = await readJsonIfExists(path.join(projectDir, 'work-pantry.local.json'))
+      ?? await readJsonIfExists(path.join(projectDir, 'keepstate.local.json'))
+      ?? {}
     return { ...DEFAULT_CONFIG, ...parsed, ...local, explicitExcludedRoots: [...new Set([...DEFAULT_CONFIG.explicitExcludedRoots, ...(parsed.explicitExcludedRoots ?? []), ...(local.explicitExcludedRoots ?? [])])] }
   } catch {
     return DEFAULT_CONFIG
@@ -157,7 +179,18 @@ async function inspectProject(root, config, guard, task = null) {
   const cachePaths = []
   const deliverablePaths = []
   const reviewFiles = []
+  const folderStats = new Map()
   let reviewBytes = 0
+
+  function ensureFolder(folderPath) {
+    let entry = folderStats.get(folderPath)
+    if (!entry) {
+      entry = { path: folderPath, fileCount: 0, logicalBytes: 0, retainedCount: 0, retainedSamples: [], files: [] }
+      folderStats.set(folderPath, entry)
+    }
+    return entry
+  }
+
   const counters = { raw: 0, deliverables: 0, workspace: 0, cache: 0, latest: 0 }
   const counter = { count: 0 }
 
@@ -169,40 +202,78 @@ async function inspectProject(root, config, guard, task = null) {
     for (const child of children) {
       if (counter.count >= config.maxFilesPerProject) { incomplete = true; break }
       const absolute = path.join(current, child.name)
-      if (guard.excluded(absolute)) continue
       const rel = path.join(relative, child.name)
+      const parentProcessFolder = topProcessFolder(relative)
+      if (guard.excluded(absolute)) {
+        if (parentProcessFolder) {
+          const entry = ensureFolder(parentProcessFolder)
+          entry.retainedCount += 1
+          if (entry.retainedSamples.length < 3) entry.retainedSamples.push('受保护项')
+        }
+        continue
+      }
       if (child.isDirectory() && cacheNames.has(child.name)) {
         const sized = await sizeTree(absolute, guard, counter, config.maxFilesPerProject)
         counters.cache += sized.bytes
         counters.latest = Math.max(counters.latest, sized.latest)
         cachePaths.push({ path: rel, kind: cacheNames.get(child.name), logicalBytes: sized.bytes, lastModifiedAt: new Date(sized.latest || Date.now()).toISOString() })
+        if (parentProcessFolder) {
+          const entry = ensureFolder(parentProcessFolder)
+          entry.retainedCount += 1
+          if (entry.retainedSamples.length < 3) entry.retainedSamples.push(rel + '/')
+        }
         continue
       }
       if (child.isDirectory()) {
-        if (child.name.startsWith('.') && !['.work','.drafts'].includes(child.name)) continue
+        if (child.name.startsWith('.') && !['.work','.drafts'].includes(child.name)) {
+          if (parentProcessFolder) {
+            const entry = ensureFolder(parentProcessFolder)
+            entry.retainedCount += 1
+            if (entry.retainedSamples.length < 3) entry.retainedSamples.push(rel + '/')
+          }
+          continue
+        }
         await walk(absolute, rel, depth + 1)
         continue
       }
-      if (!child.isFile()) continue
+      if (!child.isFile()) {
+        if (parentProcessFolder) {
+          const entry = ensureFolder(parentProcessFolder)
+          entry.retainedCount += 1
+          if (entry.retainedSamples.length < 3) entry.retainedSamples.push(rel)
+        }
+        continue
+      }
       counter.count += 1
       let info
       try { info = await stat(absolute) } catch { continue }
       counters.latest = Math.max(counters.latest, info.mtimeMs)
       const ext = path.extname(child.name).toLowerCase()
+      const processFolder = topProcessFolder(relative)
+      const isSourceNote = /讲稿|演讲|开场|交接说明/.test(child.name)
       const isDeliverable = deliverableExtensions.has(ext) || /(^|\/)(成品|成果|final|output|deliverables?)(\/|$)/i.test(rel)
-      const isRaw = rawDirectory.test(relative) || (rawExtensions.has(ext) && !/(?:^|\/)(?:草稿|预览|renders?|previews?|\.work)(?:\/|$)/i.test(relative))
-      const protectedFile = retained.has(rel) || finalDirectory.test(relative)
+      const isRaw = rawDirectory.test(relative) || (rawExtensions.has(ext) && !processFolder)
+      const protectedFile = retained.has(rel) || finalDirectory.test(relative) || (Boolean(processFolder) && (finalLabel.test(child.name) || isSourceNote))
       const file = { path: rel, logicalBytes: info.size, mtimeMs: info.mtimeMs, ino: String(info.ino), dev: String(info.dev) }
-      const draftDir = /(^|\/)(草稿|试排|渲染预览|previews?|renders?|\.work|\.drafts)(\/|$)/i.test(relative)
-      const printable = ['.png','.jpg','.jpeg','.webp','.pdf','.mp4'].includes(ext)
-      const kind = !protectedFile && !isRaw && (reviewKind(child.name, ext) || (draftDir && printable ? '预览与试做' : null))
+      const kind = !protectedFile && !isRaw && (reviewKind(child.name, ext) || (processFolder && processFileExtensions.has(ext) ? '预览与试做' : null))
+      if (processFolder) {
+        const entry = ensureFolder(processFolder)
+        if (kind) {
+          entry.fileCount += 1
+          entry.logicalBytes += info.size
+          entry.files.push(rel)
+        } else {
+          entry.retainedCount += 1
+          if (entry.retainedSamples.length < 3) entry.retainedSamples.push(rel)
+        }
+      }
       if (task && isRaw) originals.push(file)
       else if (task && !kind && !protectedFile && !isDeliverable) workingFiles.push(file)
-      if (task && /讲稿|演讲|开场|交接说明/.test(child.name)) sources.push(file)
+      if (task && isSourceNote) sources.push(file)
       if (isRaw) counters.raw += info.size
       else if (kind) {
         reviewBytes += info.size
-        reviewFiles.push({ ...file, kind })
+        reviewFiles.push({ ...file, kind, processFolder })
       } else if (isDeliverable || protectedFile) {
         counters.deliverables += info.size
         deliverablePaths.push({ path: rel, exists: true, sizeBytes: info.size, flaggedFinal: protectedFile || finalLabel.test(child.name), pinned: retained.has(rel), time: info.mtimeMs })
@@ -211,6 +282,17 @@ async function inspectProject(root, config, guard, task = null) {
     }
   }
   await walk(root)
+
+  const reviewFolders = [...folderStats.values()]
+    .filter(f => f.fileCount > 0)
+    .map(f => ({
+      ...f,
+      safeToRecycleWhole: !incomplete && f.retainedCount === 0 && f.fileCount > 0,
+      recommendation: !incomplete && f.retainedCount === 0
+        ? '建议可整夹移入废纸篓'
+        : '含保留/工作文件，请逐项核对，不建议整夹删除',
+    }))
+    .sort((a, b) => Number(b.safeToRecycleWhole) - Number(a.safeToRecycleWhole) || b.logicalBytes - a.logicalBytes)
 
   deliverablePaths.sort((a,b) => Number(b.pinned) - Number(a.pinned) || Number(b.flaggedFinal) - Number(a.flaggedFinal) || b.time - a.time)
   reviewFiles.sort((a,b) => b.logicalBytes - a.logicalBytes)
@@ -232,7 +314,7 @@ async function inspectProject(root, config, guard, task = null) {
     blockReasons,
     assets: {
       rawMaterialsBytes: counters.raw,
-      reviewBytes, reviewFiles,
+      reviewBytes, reviewFiles, reviewFolders,
       deliverablesBytes: counters.deliverables,
       workspaceCodeBytes: counters.workspace,
       reconstructibleCacheLogicalBytes: counters.cache,

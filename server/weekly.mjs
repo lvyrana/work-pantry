@@ -5,9 +5,10 @@ import { readFile, mkdir, rename, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { createSnapshot } from './scanner.mjs'
 
-export const reportDir = path.join(homedir(),'Library','Application Support','Keepstate')
+export const reportDir = path.join(homedir(),'Library','Application Support','WorkPantry')
+const legacyWeeklyFile = path.join(homedir(),'Library','Application Support','Keepstate','weekly.json')
 export const weeklyFile = path.join(reportDir,'weekly.json')
-export const readWeekly = () => readFile(weeklyFile,'utf8').then(JSON.parse).catch(()=>null)
+export const readWeekly = () => readFile(weeklyFile,'utf8').then(JSON.parse).catch(() => readFile(legacyWeeklyFile,'utf8').then(JSON.parse).catch(() => null))
 export async function savePrivate(file,data) {
   await mkdir(path.dirname(file),{recursive:true,mode:0o700})
   const temp = file+'.'+randomUUID()+'.tmp'
@@ -15,7 +16,7 @@ export async function savePrivate(file,data) {
   await rename(temp,file)
 }
 async function metadata(url) {
-  const response=await fetch(url,{headers:{'User-Agent':'Keepstate-inventory'}, signal:AbortSignal.timeout(6500), redirect:'error'})
+  const response=await fetch(url,{headers:{'User-Agent':'WorkPantry-inventory'}, signal:AbortSignal.timeout(6500), redirect:'error'})
   if (!response.ok) throw Error(String(response.status))
   return response.json()
 }
