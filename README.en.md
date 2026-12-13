@@ -51,7 +51,7 @@ mkdir -p "$HOME/.agents/skills"
 ln -s "$PWD/skills/project-closeout" "$HOME/.agents/skills/project-closeout"
 ```
 
-Use the directory your agent checks for skills, such as `~/.agents/skills`, `~/.codex/skills`, or `~/.claude/skills`. Reload the skill, open the project, and say **“Wrap up this project.”** If no project is open, specify one folder. The [skill instructions](skills/project-closeout/SKILL.md), dashboard, and most generated messages are in Chinese. You can ask your agent to summarize the findings in English.
+Use the directory your agent checks for skills, such as `~/.agents/skills`, `~/.codex/skills`, or `~/.claude/skills`. Reload the skill, open the project, and say **“Wrap up this project.”** If no project is open, specify one folder. The same [skill](skills/project-closeout/SKILL.md) supports English and Simplified Chinese. An English request directs your agent to the [English workflow](skills/project-closeout/references/en.md) and produces an English proposal. You can also ask for a review only, such as **“Which drafts should I keep? Leave all files in place.”**
 
 By default, Work Pantry reviews one project folder under `~/Desktop`. To allow another location or protect a particular file, create a local `work-pantry.local.json` in the Work Pantry repository root. Set each scan root to a **parent** of the project folder. See the [example configuration](work-pantry.local.example.json).
 
@@ -70,8 +70,8 @@ Work Pantry uses Python 3's standard library to inspect Office files and Poppler
 
 1. **Review.** Starting a review leaves your project untouched. Work Pantry creates a private temporary directory. `brief.json` lists file IDs, comparison results, and pages to check. `review.json` stores detailed fingerprints. Default exclusions cover Obsidian vaults, iCloud, Photos libraries, Time Machine, and key files. Work Pantry skips the contents of files in recognized source-material folders when comparing documents.
 2. **Proposal.** Your agent records groups and reasons in `choices.json`. Each group proposed for the Trash must reference files being kept. Checks cover protected files, PDFs longer than the matching slide deck, unique speaker notes, and embedded objects. The agent reviews old Word scripts and opening excerpts separately. Before proposing to discard them, it must identify the full script used for that event and explicitly keep a readable Word copy. Unclassified files stay in place. If a document cannot be parsed, it stays in place unless the agent retains a copy with the same file extension and hash.
-3. **Decision.** Your agent shows a summary and a detailed Markdown list called `取舍清单.md`. Once you approve, the agent uses the corresponding batch ID. This ID checks that the plan is unchanged. It cannot verify who approved it, so choose an agent you trust. macOS may separately ask for file access.
-4. **Execution.** Work Pantry rechecks the files, plan, and list. It leaves Git-tracked files in place and stops if it detects uncommitted changes, unpushed commits, or an upstream it cannot verify. It moves only the listed files to a folder like `~/.Trash/项目收尾-YYYY-MM-DD-xxxxxx/` on the same volume, verifies SHA-256 hashes, and saves a manifest named `回收清单.json`. If interrupted, some files may already have moved. Check the manifest and both locations before continuing.
+3. **Decision.** Your agent shows a summary and a detailed Markdown list called `closeout-plan.md`. Once you approve, the agent uses the corresponding batch ID. This ID checks that the plan is unchanged. It cannot verify who approved it, so choose an agent you trust. macOS may separately ask for file access.
+4. **Execution.** Work Pantry rechecks the files, plan, and list. It leaves Git-tracked files in place and stops if it detects uncommitted changes, unpushed commits, or an upstream it cannot verify. It moves only the listed files to a folder like `~/.Trash/Project-closeout-YYYY-MM-DD-xxxxxx/` on the same volume, verifies SHA-256 hashes, and saves a manifest named `manifest.json`. If interrupted, some files may already have moved. Check the manifest and both locations before continuing.
 5. **Recovery.** While the files are still in the Trash, ask your agent to use the manifest to move each file from `destination` back to `original`. Keep both copies if a name conflicts. Moving files to the Trash frees **0 B** immediately. Keep separate backups of important files.
 
 ### What does the model see?
@@ -86,17 +86,21 @@ npm run build
 npm start
 ```
 
+The dashboard opens in Simplified Chinese for Chinese browser locales and English otherwise. Select **中文** or **English** at the top right. Your browser remembers the choice. Copied requests follow the dashboard language. Project names and file paths stay unchanged. When you use the skill directly in chat, your request determines the language.
+
 Open [127.0.0.1:4174](http://127.0.0.1:4174) or use the macOS launcher `启动 Work Pantry.command`. The dashboard is read-only. The copy button prepares a review request for your agent. You can also skip the dashboard and use the skill directly in chat. Set `WORK_PANTRY_PORT` to change the port.
 
 ## For developers
+
+Place `--lang en` before the command for English, or `--lang zh` for Simplified Chinese. The CLI defaults to Chinese for compatibility. The review sets the language for the batch, including its report and recovery manifest. Changing the dashboard language leaves existing proposals intact.
 
 Use the paths returned by the previous step. **Pause for explicit user approval between `propose` and `apply`.** Keep those commands separate.
 
 | Stage | Command |
 | --- | --- |
-| Compare files locally | `node server/cli.mjs review "<project-directory>"` |
-| Prepare a proposal | `node server/cli.mjs propose "<review.json>" "<choices.json>"` |
-| Apply the batch after approval | `node server/cli.mjs apply "<batch.json>" --confirmed "<batch-id>"` |
+| Compare files locally | `node server/cli.mjs --lang en review "<project-directory>"` |
+| Prepare a proposal | `node server/cli.mjs --lang en propose "<review.json>" "<choices.json>"` |
+| Apply the batch after approval | `node server/cli.mjs --lang en apply "<batch.json>" --confirmed "<batch-id>"` |
 | Run tests | `npm test` |
 
 For manually selected paths, the legacy commands are `project <project-directory> --plan <file>` and `recycle <manual-plan> --confirmed <relative-paths…>`. These skip the content checks used in the batch workflow.

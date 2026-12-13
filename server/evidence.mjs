@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { localize } from './language.mjs'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, realpath } from 'node:fs/promises'
@@ -36,7 +37,7 @@ async function facts(file) {
   } catch { return { unavailable: true } }
 }
 
-export async function snapshot(target, config) {
+export async function snapshot(target, config, lang = 'zh') {
   const root = await realpath(target)
   const task = await taskReport(root, config)
   if (task.incomplete) throw Error('扫描不完整，无法生成整批方案')
@@ -61,11 +62,11 @@ export async function snapshot(target, config) {
     const after = await lstat(absolute)
     if (after.ino !== st.ino || after.dev !== st.dev || after.size !== st.size ||
         after.mtimeMs !== st.mtimeMs || after.ctimeMs !== st.ctimeMs) throw Error('读取时文件已变化，请重新核对')
-    files.push({ id: files.length + 1, path: rel, candidate: candidates.has(rel), kind: paths.get(rel),
+    files.push({ id: files.length + 1, path: rel, candidate: candidates.has(rel), kind: localize(lang, paths.get(rel)),
       logicalBytes: st.size, ino: String(st.ino), dev: String(st.dev), mtimeMs: st.mtimeMs,
       links: st.nlink, sha256, info, speech: sources.get(rel)?.speech })
   }
-  return { format: 'work-pantry-review-v1', root, files }
+  return { format: 'work-pantry-review-v1', root, files, ...(lang === 'en' ? {lang} : {}) }
 }
 
 const stem = name => name.replace(/\.[^.]+$/, '').replace(/[_ .-]?(预览|试看版|preview)$/i,'').toLowerCase()

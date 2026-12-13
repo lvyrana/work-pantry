@@ -50,7 +50,7 @@ const server = createServer(async (request, response) => {
       return json(response,200,publicBrief(await snapshot(),await readWeekly()))
     } catch { return json(response,500,{error:'扫描失败'}) }
   }
-  if (url.pathname === '/api/health') return json(response, 200, { ok: true, mode: 'local-read-only', version: '0.2.0' })
+  if (url.pathname === '/api/health') return json(response, 200, { ok: true, mode: 'local-read-only', version: '0.3.0' })
   if (url.pathname === '/api/snapshot') {
     try { return json(response, 200, await snapshot(url.searchParams.get('refresh') === '1')) }
     catch (error) { return json(response, 500, { error: error instanceof Error ? error.message : 'scan failed' }) }

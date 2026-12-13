@@ -1,0 +1,73 @@
+// Translate only labels we own. Never substitute inside paths, user reasons or document text.
+const english = new Map([
+  ['本机','This Mac'],
+  ['静态记录','Static inventory'],
+  ['查询失败','Check failed'],
+  ['技能说明有差异，需核对','Skill instructions differ from upstream'],
+  ['指定保留','Pinned'],
+  ['交付线索','Possible deliverable'],
+  ['对照','Reference'],
+  ['待核讲稿','Script to review'],
+  ['讲稿或交接','Script or handoff notes'],
+  ['预览与试做','Previews and proofs'],
+  ['修改前备份','Backups'],
+  ['版本稿','Earlier versions'],
+  ['受保护项','Protected item'],
+  ['只发现过程稿，仍需核对用途','Only drafts found. Check their purpose.'],
+  ['混合目录，整夹保留','Mixed contents. Keep the folder intact.'],
+  ['临时目录不能位于任务中','The temporary directory must be outside the project.'],
+  ['有多个硬链接','the file has multiple hard links.'],
+  ['无法核对文件内容','the contents could not be verified.'],
+  ['预览页数多于同名源稿','the preview is longer than its matching source.'],
+  ['缺少可核对的同格式可编辑底稿','no verifiable editable source in the same format.'],
+  ['对照稿没有覆盖全部演讲备注','the retained files do not cover all speaker notes.'],
+  ['存在未覆盖的嵌入文件','some embedded files are missing from the retained copies.'],
+  ['缺少可用的对照文件','no readable reference file.'],
+  ['意见与本次核对单不一致','The choices do not match this review.'],
+  ['每组需要处置方式、编号和单行理由','Each group needs an action, file IDs and a single-line reason.'],
+  ['编号未知或重复','Unknown or duplicate file ID.'],
+  ['禁止回收受保护文件','Protected files must stay in place.'],
+  ['缺少保留依据编号 against','Specify retained reference IDs in the against field.'],
+  ['对照依据必须是确定保留的文件','References must be files that will be kept.'],
+  ['讲稿或开场片段需要明确保留一份可读的完整 Word 讲稿','Explicitly keep a readable, complete Word script before proposing to discard drafts or excerpts.'],
+  ['项目已变化，请重新核对','Project changed. Review it again.'],
+  ['缺少本批确认或方案被修改','Missing or incorrect confirmation, or the proposed batch changed.'],
+  ['取舍清单已变化，请重新生成','The report changed. Generate a fresh proposal.'],
+  ['项目路径已变化','The project path changed.'],
+  ['文件或保留依据已变化，确认失效，请重新核对','A file or retained reference changed. Approval expired. Review again.'],
+  ['没有回收项','No files proposed for Trash.'],
+  ['这批已执行或已开始，请核查原清单','This batch already started. Check the original manifest.'],
+  ['保留稿校验失败','Could not verify a retained file.'],
+  ['原路径出现文件，请核查','A file appeared at the original path. Please check it.'],
+  ['扫描不完整，无法生成整批方案','Incomplete scan. Cannot prepare a batch.'],
+  ['文件路径已变化，请重新核对','File path changed. Review again.'],
+  ['读取时文件已变化，请重新核对','File changed while being read. Review again.'],
+  ['请选择已登记范围内的一个任务文件夹','Choose a project folder inside a configured scan root.'],
+  ['这个目录在保护范围内','This directory is protected.'],
+  ['需要一个任务文件夹','Select a single project folder.'],
+  ['Git 跟踪的文件保留在原处','Git-tracked files must stay in place.'],
+  ['Git 工作区有未提交内容，已停止','Stopped because the Git worktree has uncommitted changes.'],
+  ['无法核实 Git 上游，已停止','Stopped because the Git upstream could not be verified.'],
+  ['Git 工作区有未推送内容，已停止','Stopped because the repository has unpushed commits.'],
+  ['需要验收成品、逐项勾选和明确确认','Verify the deliverables, select files and confirm explicitly.'],
+  ['此命令只接受原始手工核对单','This command only accepts legacy manual plans.'],
+  ['没有确认的回收项','No approved files to move.'],
+  ['扫描不完整，已停止','Incomplete scan. Stopped.'],
+  ['过程文件夹含保留/工作文件或状态已变化，禁止整夹回收，请逐项核对','The folder contains retained files or has changed. Review individual files.'],
+  ['过程文件夹内容已变化，请重新生成核对单','The folder contents changed. Generate a fresh review.'],
+  ['文件已变化或不属于本次过程稿，请重新核对','File changed or is outside this review. Review again.'],
+  ['文件路径已变化','File path changed.'],
+  ['文件位于另一个卷，已停止','Stopped because a file is on another volume.'],
+  ['文件内容已变化','File contents changed.'],
+  ['移入后内容校验失败','Verification failed after the move.'],
+])
+
+export const localize = (lang, label) => lang === 'en' ? (english.get(label) ?? label) : label
+export function weeklyStatus(lang, value) {
+  if (lang !== 'en') return value
+  if (value.startsWith('有新版 ')) return 'Update available · ' + value.slice('有新版 '.length)
+  if (value.startsWith('上游版本不同 ')) return 'Different upstream version · ' + value.slice('上游版本不同 '.length)
+  return localize(lang,value)
+}
+export const fileCount = (lang, n) => lang === 'en' ? n + (n === 1 ? ' file' : ' files') : n + ' 份'
+export const reportName = lang => lang === 'en' ? 'closeout-plan.md' : '取舍清单.md'

@@ -51,7 +51,7 @@ mkdir -p "$HOME/.agents/skills"
 ln -s "$PWD/skills/project-closeout" "$HOME/.agents/skills/project-closeout"
 ```
 
-根据助手实际发现 Skill 的位置选择 `~/.agents/skills`、`~/.codex/skills` 或 `~/.claude/skills`。重新加载 Skill 后，在目标项目中说 **「这个项目可以收尾了」**。如果没打开项目，就附上一个明确的任务目录。完整操作约定见 [project-closeout](skills/project-closeout/SKILL.md)。
+根据助手实际发现 Skill 的位置选择 `~/.agents/skills`、`~/.codex/skills` 或 `~/.claude/skills`。重新加载 Skill 后，在目标项目中说 **「这个项目可以收尾了」**。如果没打开项目，就附上一个明确的任务目录。中英文共用同一份 [project-closeout](skills/project-closeout/SKILL.md)。它按你的提问语言读取[中文流程](skills/project-closeout/references/zh.md)或[英文流程](skills/project-closeout/references/en.md)。直接用英文说 **“Wrap up this project.”** 就能收到英文核对建议和清单。
 
 默认在 `~/Desktop` 下按单个任务操作。要指定其他范围或固定保留稿，可参考 [配置示例](work-pantry.local.example.json)，在 Work Pantry 仓库根目录新建仅本机使用的 `work-pantry.local.json`。将扫描范围设为项目的上级目录。
 
@@ -86,11 +86,13 @@ npm run build
 npm start
 ```
 
+工作台初次打开时跟随浏览器语言。中文浏览器显示简体中文，其他语言默认显示英文。右上角可切换 **中文 / English**，选择保存在当前浏览器。复制的核对请求会使用当前语言，项目名称和文件路径保持原样。直接在聊天里调用 Skill 时，以你的语言要求为准。
+
 打开 [127.0.0.1:4174](http://127.0.0.1:4174)，或在 macOS 使用 `启动 Work Pantry.command`。网页只读，复制按钮只生成核对请求。也可以直接在对话里使用 Skill，省去启动网页的步骤。可用 `WORK_PANTRY_PORT` 改端口。
 
 ## 给开发者
 
-以下是助手在不同阶段使用的接口。每个步骤的实际路径从上一步输出取得。不要把用户确认前后的命令串成自动执行脚本。
+以下是助手在不同阶段使用的接口。不传语言参数时默认为中文。需要英文时，在命令前加 `--lang en`，例如 `node server/cli.mjs --lang en review "<任务路径>"`。核对时选定的语言随批次保存，后续切换工作台语言不会改写待确认的清单。每个步骤的实际路径从上一步输出取得。不要把用户确认前后的命令串成自动执行脚本。
 
 | 阶段 | 命令 |
 | --- | --- |
