@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { realpath, lstat, mkdtemp, mkdir, rename, rmdir, stat, readFile } from 'node:fs/promises'
 import { taskReport } from './scanner.mjs'
+import { fileHash } from './evidence.mjs'
 import { savePrivate } from './weekly.mjs'
 const run = promisify(execFile)
 export const bytes = n => n>=1e6 ? (n/1e6).toFixed(1)+' MB' : n>=1000 ? (n/1000).toFixed(1)+' KB' : n+' B'
@@ -44,21 +45,29 @@ export function markdown(report) {
   section('其他工作文件，原位保留',report.workingFiles.filter(f=>!report.sources.some(s=>s.path===f.path)))
   return text.join('\n')+'\n以上为文件大小。已移动 0 项；实际释放空间 0 B。\n'
 }
-async function verifyGit(file) {
+export async function verifyGit(file) {
   let repo=false
   for(let dir=path.dirname(file);dir!==path.dirname(dir);dir=path.dirname(dir)) {
     if(await lstat(path.join(dir,'.git')).then(()=>true,()=>false)){repo=true;break}
   }
   if (!repo) return
   const git=async(...args)=>(await run('/usr/bin/git',['--no-optional-locks','-c','core.fsmonitor=false','-C',path.dirname(file),...args],{timeout:4000})).stdout.trim()
+  const tracked=await git('ls-files','--','./'+path.basename(file))
+  if(tracked) throw Error('Git 跟踪的文件保留在原处')
   const dirty=await git('status','--porcelain','--untracked-files=all','--ignore-submodules=none')
   if(dirty) throw Error('Git 工作区有未提交内容，已停止')
-  const unpushed=await git('rev-list','--count','@{upstream}..HEAD')
+  const unpushed=await git('rev-list','--count','@{upstream}..HEAD').catch(()=>{throw Error('无法核实 Git 上游，已停止')})
   if(unpushed!=='0') throw Error('Git 工作区有未推送内容，已停止')
 }
 export async function recycle(planPath, selected, confirmed, {config, trash = path.join(homedir(),'.Trash')} = {}) {
   if (!confirmed || !selected.length) throw Error('需要验收成品、逐项勾选和明确确认')
   const plan=JSON.parse(await readFile(planPath,'utf8'))
+  if (plan.format || !plan.assets?.reviewFiles) throw Error('此命令只接受原始手工核对单')
+  return moveChecked(plan, selected, {config, trash})
+}
+
+export async function moveChecked(plan, selected, {config, trash = path.join(homedir(),'.Trash'), batchId} = {}) {
+  if (!selected.length) throw Error('没有确认的回收项')
   const root=await realpath(plan.rootPath.replace(/^~(?=\/)/,homedir()))
   const current=await taskReport(root, config)
   if(current.incomplete) throw Error('扫描不完整，已停止')
@@ -83,28 +92,37 @@ export async function recycle(planPath, selected, confirmed, {config, trash = pa
       expandedFiles.add(rel)
     }
   }
+  const eligible = batchId ? [...current.assets.reviewFiles, ...current.sources.filter(f=>f.speechDraft)] : current.assets.reviewFiles
   const targets=[]
   for (const rel of expandedFiles) {
     const previous=plan.assets.reviewFiles.find(x=>x.path===rel)
-    const now=current.assets.reviewFiles.find(x=>x.path===rel)
+    const now=eligible.find(x=>x.path===rel)
     if (!now || !previous || now.ino!==previous.ino || now.dev!==previous.dev || now.logicalBytes!==previous.logicalBytes || now.mtimeMs!==previous.mtimeMs) throw Error('文件已变化或不属于本次过程稿，请重新核对')
     const original=path.join(root,rel)
     if(await realpath(original)!==original || !(await lstat(original)).isFile()) throw Error('文件路径已变化')
     await verifyGit(original)
-    targets.push({...now,original})
+    targets.push({...now,original,sha256:previous.sha256})
   }
   const trashDev=String((await stat(trash)).dev)
   if(targets.some(t=>t.dev!==trashDev)) throw Error('文件位于另一个卷，已停止')
   const dest=await mkdtemp(path.join(trash,'项目收尾-'+new Date().toISOString().slice(0,10)+'-'))
-  const journal={date:new Date().toISOString(),root,folders:[...foldersToClean],files:targets.map(t=>({...t,destination:path.join(dest,'文件',t.path),status:'待移入'}))}
+  const journal={batchId,date:new Date().toISOString(),root,folders:[...foldersToClean],files:targets.map(t=>({...t,destination:path.join(dest,'文件',t.path),status:'待移入'}))}
   const manifest=path.join(dest,'回收清单.json')
   await savePrivate(manifest,JSON.stringify(journal,null,2))
-  for(const f of journal.files) {
-    const info=await lstat(f.original)
-    if(String(info.ino)!==f.ino || String(info.dev)!==f.dev || info.size!==f.logicalBytes || info.mtimeMs!==f.mtimeMs || await realpath(f.original)!==f.original) throw Error('文件已变化；已完成部分见 '+manifest)
-    await mkdir(path.dirname(f.destination),{recursive:true})
-    await rename(f.original,f.destination)
-    f.status='已移入'; await savePrivate(manifest,JSON.stringify(journal,null,2))
+  try {
+    for(const f of journal.files) {
+      const info=await lstat(f.original)
+      if(String(info.ino)!==f.ino || String(info.dev)!==f.dev || info.size!==f.logicalBytes || info.mtimeMs!==f.mtimeMs || await realpath(f.original)!==f.original) throw Error('文件已变化；已完成部分见 '+manifest)
+      if(f.sha256 && await fileHash(f.original)!==f.sha256) throw Error('文件内容已变化')
+      await mkdir(path.dirname(f.destination),{recursive:true})
+      await rename(f.original,f.destination)
+      f.status='已移入'
+      if (f.sha256 && await fileHash(f.destination)!==f.sha256) throw Error('移入后内容校验失败')
+      await savePrivate(manifest,JSON.stringify(journal,null,2))
+    }
+  } catch (error) {
+    await savePrivate(manifest,JSON.stringify(journal,null,2)).catch(()=>{})
+    throw Error(error.message+'。操作中断，请先核查 '+manifest)
   }
   const candidateDirs = new Set()
   for (const f of journal.files) {

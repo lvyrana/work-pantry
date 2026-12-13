@@ -1,78 +1,86 @@
 # Work Pantry
 
-本机只读扫描与 AI 协作项目收尾工具：在项目基本收工时，列出哪些是**过程文件夹**、哪些是建议可移入废纸篓的**中间文件**，同时按周盘点本机 Skill、MCP、命令行工具与缓存增长。
+**把项目收尾交给你信任的 Agent。你看取舍理由，最后只确认一次。**
 
-## 解决什么问题
+> 你说「这个项目可以收尾了」。
+>
+> 助手答「我建议保留终稿、带演讲备注的版本和一份独立短版。两份合并前备份和六份校对预览已有替代，共 86 MB。另有一份 PDF 比同名 PPT 多四页，我先留着。按清单把这 8 份移入废纸篓吗？」
 
-- **中间文件越积越多**：AI 辅助制作 PPT、文档、配图、视频或代码时，目录里很快堆满 `草稿/`、`渲染预览/`、`previews/`、`*_预览.pdf`、`*_备份.pptx`。Work Pantry 按任务目录自动区分交付稿、原始素材、过程文件夹与散落过程稿，避免误删源稿。
-- **过程文件夹先汇总、再安全回收**：区分**纯过程文件夹**（建议整夹移入废纸篓）与**混合文件夹**（混入终稿、讲稿、素材或脚本，禁止整夹删除），确认回收时逐文件校验冻结的 `inode / size / mtime` 与 Git 洁净状态。
-- **跨工具能力盘点**：登记本机多个 AI 工具目录中的 Skill、MCP 与常用命令，标记重复副本与单周增长超过 100 MB 的缓存目录。
+这是一次示例对话。你可以看完整文件清单，也可以只看分组说明。说“先别动”，文件就留在原处。
 
-## 快速开始
+## 已经有 Agent，为什么还需要 Work Pantry？
 
-需要 Node.js 20+（推荐 22+）。
+Agent 可以从交接记录和你给的线索判断哪一版交付过、哪些旧稿值得留。Work Pantry 把重复、容易出错的核对步骤放到本机执行，让你能检查它做了什么。
 
-```bash
-npm install
-npm run build
-npm start
-```
+| 谁来做 | 负责什么 |
+| --- | --- |
+| 你信任的 Agent | 查项目交接和关键页面，解释每组为什么留、为什么可以放弃、会失去什么 |
+| Work Pantry | 在本机计算文件指纹、比较页面和备注、检查保留依据，生成可读清单，按确认的批次移动并核验 |
+| 你 | 确认这批、要求调整或就此停下。无需逐个勾选 |
 
-打开 `http://127.0.0.1:4174` 查看本机工作台，或在 macOS 上直接双击 `启动 Work Pantry.command`。运行测试：
+**先把相同的部分排除，再让助手看差异。** 比如 12 份各 20 页的演示稿，11 份旧稿各改了一页。模拟测试中，助手可以先读一份终稿和 11 页差异，程序还能指出第 16 页有独有备注。按 `o200k_base` 估算，全部正文与备注约 11,500 个输入 token，差异表加选读文本约 2,300 个。这个比例只适用于该高重复样本，未计入提示词、工具调用、图片和输出。少量文件或差别很大的版本可能没有节省。即使 Agent 自己会写比对脚本，也能复用这里的批次核对、测试和回收记录。
 
-```bash
-npm test
-```
+**先确认范围，再动文件。** 如果终稿被换掉、纳入核对的文件有变化或方案被改动，旧批次会被拒绝。无法确认用途的文件留在原处。这里没有后台定时删除，也不需要把文件交给 Work Pantry 的云服务。
 
-## 在 AI 对话窗口里直接使用（Agent Skill）
+## 第一次使用
 
-共享 Skill 位于 [skills/project-closeout/SKILL.md](skills/project-closeout/SKILL.md)。将该目录软链到你的 AI 助手技能目录（如 `~/.agents/skills/project-closeout`、`~/.codex/skills/project-closeout` 或 `~/.claude/skills/project-closeout`），即可在当前对话窗口完成收工核对与回收。
-
-### CLI 命令
+项目收尾面向 macOS，使用 Node.js 20+，推荐 Node.js 22。CLI 和 Skill 可直接运行，无需前端依赖、模型账号或 API 密钥。你需要一个能操作本机文件、执行命令的助手。
 
 ```bash
-# 1. 生成某个任务目录的中文收尾核对单，并冻结文件快照供确认后回收
-node server/cli.mjs project "/任务绝对路径" --plan "/tmp/closeout-plan.json"
-
-# 2. 用户确认后，按纯过程文件夹名或单个文件相对路径安全移入系统废纸篓
-node server/cli.mjs recycle "/tmp/closeout-plan.json" --confirmed "渲染预览" "报告_预览.pdf"
-
-# 3. 盘点本机已安装的 Skill、MCP 与常用命令
-node server/cli.mjs inventory
-
-# 4. 每周工具版本、重复 Skill 与缓存增长体检
-node server/cli.mjs weekly
+git clone https://github.com/lvyrana/work-pantry.git
+cd work-pantry
+mkdir -p "$HOME/.agents/skills"
+ln -s "$PWD/skills/project-closeout" "$HOME/.agents/skills/project-closeout"
 ```
 
-## 安全边界
+根据助手实际发现 Skill 的位置选择 `~/.agents/skills`、`~/.codex/skills` 或 `~/.claude/skills`。若已有同名目录，先核对旧入口。重新加载 Skill 后，在目标项目中说 **「这个项目可以收尾了」**。如果没打开项目，就附上一个明确的任务目录。完整操作约定见 [project-closeout](skills/project-closeout/SKILL.md)。
 
-- **默认只读**：扫描、工作台浏览与周检不会修改项目文件、不会启动第三方 MCP、也不会自动升级工具。
-- **隐私与重要目录硬排除**：默认跳过 `.obsidian` 笔记库、`~/Library/Mobile Documents`（iCloud）、照片库、Time Machine、`.env*` 与密钥文件（`.pem` / `.key` / `.p12` / `.pfx`）。
-- **回收可逆且有硬拦截**：
-  - 仅允许回收冻结核对单中未发生变更的过程稿或纯过程文件夹；
-  - 遇到未提交改动或未推送提交的 Git 仓库直接停止；
-  - 所有文件按原目录结构移入系统废纸篓 `项目收尾-YYYY-MM-DD-*` 并附带 `回收清单.json`，可随时还原（移入废纸篓时实际释放磁盘空间为 `0 B`）。
-
-## 配置说明
-
-- 公共默认配置在 [work-pantry.config.json](work-pantry.config.json)。
-- 如需自定义扫描目录、排除目录或固定保留版本，复制 [work-pantry.local.example.json](work-pantry.local.example.json) 为 `work-pantry.local.json`（已被 `.gitignore` 忽略，不会被提交）：
+默认在 `~/Desktop` 下按单个任务操作。要指定其他范围或固定保留稿，可参考 [配置示例](work-pantry.local.example.json)，在根目录新建仅本机使用的 `work-pantry.local.json`。将扫描范围设为项目的上级目录。
 
 ```json
 {
-  "scanRoots": ["~/Desktop"],
+  "scanRoots": ["~/Desktop", "~/Documents/Projects"],
   "tasks": [
-    {
-      "root": "~/Desktop/示例项目/汇报",
-      "keep": ["汇报_投屏版.pptx"]
-    }
+    {"root": "~/Desktop/年度汇报", "keep": ["汇报_V3.5.pptx"]}
   ]
 }
 ```
 
-- 环境变量 `WORK_PANTRY_PORT` 可修改本机服务端口（默认 `4174`）。
-- 周报默认保存于 `~/Library/Application Support/WorkPantry/weekly.json`。
+已有 Python 3 时可在本机用标准库提取 Office 文件线索。已有 Poppler 的 `pdftotext` 时可比较 PDF 文字页。缺工具或解析失败会标记，程序不自动安装。仅核对文件名时请让助手使用旧版只读 `project` 命令。
 
-## 协议
+## 一次确认具体保护了什么
 
-[MIT License](LICENSE) © 2026 lvyrana
+1. **核对。** 生成仅本机使用的临时目录。精简的 `brief.json` 提供文件编号、摘要和差异页，`review.json` 保存详细指纹。只读扫描默认跳过 Obsidian、iCloud、照片库、Time Machine、密钥等保护范围。素材目录不会作为文档对照组读取。
+2. **建议。** 由助手写入分组和理由。每组拟回收项都要指明保留依据。程序检查受保护文件、同名 PDF 页数多于 PPT、未覆盖的演讲备注或嵌入对象等情况。Word 讲稿旧版、开场片段单列核对。助手需要查明同场次实际使用的完整讲稿，并在方案中明确保留这份可读的 Word 稿，才能建议回收相应旧稿。未分组候选原位保留。解析失败的文档只允许用同格式、同哈希的保留副本作依据。
+3. **决定。** 助手提供分组摘要和 Markdown 明细。用户同意后，助手使用对应批次号。批次号用于核对方案一致性，无法证明屏幕前是谁，仍需选择可信的助手。操作系统有时会另行要求文件访问权限。
+4. **执行。** 再次核对纳入比较的文件、方案和清单。Git 跟踪的文件保留在原处，未提交、未推送或无法核实上游的 Git 工作区停止执行。只处理列出的文件，结果在 `~/.Trash/项目收尾-日期-随机后缀/`。同卷移动后复核 SHA-256 并保留 `回收清单.json`。中途异常可能已移动一部分，请先查清单和实际路径。
+5. **恢复。** 清空废纸篓前，可让助手按清单的 `destination` 和 `original` 移回原位。遇同名先保留两份。移入时实际释放 0 B。请自行保留重要备份。
+
+### 哪些信息会交给模型？
+
+项目收尾命令不请求模型、不上传项目。调用它的助手可能使用云端模型，助手读取的文件名、摘要或指定页面会受该助手的数据策略约束。敏感项目应先限制范围，使用合适的本地工具。临时报告含本机路径和指纹，请勿公开。文字一致也可能有不同版式、图表或图片，程序不能判断哪一版是你最后发出的文件。
+
+## 可选的本机工作台
+
+```bash
+npm ci
+npm run build
+npm start
+```
+
+打开 [127.0.0.1:4174](http://127.0.0.1:4174)，或在 macOS 使用 `启动 Work Pantry.command`。网页只读，复制按钮只生成核对请求。也可以直接在对话里使用 Skill，省去启动网页的步骤。可用 `WORK_PANTRY_PORT` 改端口。
+
+## 给开发者
+
+以下是助手在不同阶段使用的接口。每个步骤的实际路径从上一步输出取得。不要把用户确认前后的命令串成自动执行脚本。
+
+| 阶段 | 命令 |
+| --- | --- |
+| 本机核对 | `node server/cli.mjs review "<任务路径>"` |
+| 生成方案 | `node server/cli.mjs propose "<review.json>" "<choices.json>"` |
+| 用户明确确认该批后 | `node server/cli.mjs apply "<batch.json>" --confirmed "<批次号>"` |
+| 测试 | `npm test` |
+
+保留手工模式 `project <任务路径> --plan <文件>` 和 `recycle <手工核对单> --confirmed <相对路径…>`，供明确指定文件的场景使用。它们不提供上述整批内容校验。其他命令包括 `inventory`（清点本机 Skill、MCP、CLI）和 `weekly`（联网查询已知公开来源并将周报写入本机）。它们与收尾独立。
+
+[MIT License](LICENSE)

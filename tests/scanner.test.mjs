@@ -16,7 +16,7 @@ test('scanner identifies cache without exposing excluded contents', async () => 
     await writeFile(path.join(project, '.env'), 'TOP_SECRET=never-return-this')
     await writeFile(path.join(project, 'node_modules', 'pkg', 'index.js'), 'export default 1')
     await mkdir(path.join(project, '素材'))
-    for (const file of ['CQI_终稿.pptx', 'CQI_V3.5.pptx', 'CQI_V3.5_定稿前备份.pptx', 'CQI_V3.5_预览.pdf', '素材/预览.pdf']) {
+    for (const file of ['示例_终稿.pptx', '示例_V3.5.pptx', '示例_V3.5_合并前备份.pptx', '示例_V3.5_预览.pdf', '素材/预览.pdf']) {
       await writeFile(path.join(project, file), '12345')
     }
     await writeFile(path.join(fixture, 'private-vault', 'secret-note.md'), 'must-never-appear')
@@ -35,7 +35,7 @@ test('scanner identifies cache without exposing excluded contents', async () => 
     assert.equal(record.assets.reviewBytes, 15)
     assert.equal(record.assets.rawMaterialsBytes, 5)
     assert.equal(record.assets.deliverablesBytes, 5)
-    assert.equal(record.deliverablePaths[0].path, 'CQI_终稿.pptx')
+    assert.equal(record.deliverablePaths[0].path, '示例_终稿.pptx')
     assert.equal(record.assets.reconstructibleCacheFreeable.minBytes, 0)
     assert.equal(snapshot.spaceLedger.logicalTotalBytes, 25 + 16 + '{"name":"demo"}'.length + 2)
     assert.equal(serialized.includes('TOP_SECRET'), false)

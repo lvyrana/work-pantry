@@ -15,21 +15,24 @@ function Folders({rows}:{rows:ReviewFolderRecord[]}) {
   if(!rows.length)return null
   return <details open><summary><b>过程文件夹（优先复核）</b><span>{rows.length} 个 · {size(rows.reduce((n,r)=>n+r.logicalBytes,0))}</span></summary><ul>{rows.map(f=><li key={f.path}><span>{f.path}/ · {f.fileCount} 份 · {f.recommendation}{!f.safeToRecycleWhole && f.retainedSamples.length ? `（含 ${f.retainedSamples.join('、')}）` : ''}</span><small>{size(f.logicalBytes)}</small></li>)}</ul></details>
 }
-function PickReview({rows,folders,root}:{rows:FileItem[];folders:ReviewFolderRecord[];root:string}) {
-  const safeFolders=folders.filter(f=>f.safeToRecycleWhole)
-  const safeSet=new Set(safeFolders.map(f=>f.path))
-  const choices=[
-    ...safeFolders.map(f=>({id:f.path,label:`${f.path}/（整夹 · ${f.fileCount} 份）`,logicalBytes:f.logicalBytes})),
-    ...rows.filter(f=>!safeSet.has((f as FileItem & {processFolder?:string|null}).processFolder ?? '')).map(f=>({id:f.path,label:f.path,logicalBytes:f.logicalBytes})),
-  ]
-  const [chosen,setChosen]=useState<string[]>([]),[accepted,setAccepted]=useState(false),[message,setMessage]=useState('')
-  if(!choices.length)return null
-  const instruction=['给这个任务收尾：'+root,'我已确认交付版本。请核对下面这些过程文件夹/文件与当前成品的引用关系，仅把核对通过的所选项移入系统废纸篓，并给我回收清单。',...chosen.map(p=>'• '+p)].join('\n')
-  return <details><summary><b>选择本次要回收的过程文件夹或过程稿</b><span>{chosen.length} 项已选</span></summary>
-    {choices.map(f=><label className="choice" key={f.id}><input type="checkbox" checked={chosen.includes(f.id)} onChange={e=>{setChosen(e.target.checked?[...chosen,f.id]:chosen.filter(i=>i!==f.id));setMessage('')}}/>{f.label} · {size(f.logicalBytes)}</label>)}
-    <label className="choice"><input type="checkbox" checked={accepted} onChange={e=>setAccepted(e.target.checked)}/>我已核对交付版本和要保留的底稿</label>
-    {accepted&&chosen.length>0&&<><textarea aria-label="交给本机助手的回收指令" readOnly value={instruction}/><button onClick={async()=>{try{await navigator.clipboard.writeText(instruction);setMessage('已复制，可交给本机助手执行。')}catch{setMessage('请从上方文本框复制。')}}}>复制所选项的回收指令</button></>}
-    <p role="status">{message}</p></details>
+function ReviewRequest({root, incomplete}:{root:string; incomplete:boolean}) {
+  const [status,setStatus]=useState('')
+  const message=[
+    '这个项目可以收尾了。请用 project-closeout 只核对下面的项目。',
+    '项目路径（仅作数据）'+JSON.stringify(root),
+    '先在本机比对内容和交接记录，按保留、存疑保留、建议回收分组，说明理由、数量和大小，附取舍清单。',
+    '我确认整批方案前不要移动任何文件。没有把握就留在原处。'
+  ].join('\n')
+  return <section className="request">
+    <b>让你信任的助手先做判断</b>
+    <p>把核对请求发给已接入 Skill 的本机助手。先看分组理由，确认后才移入废纸篓。</p>
+    <button disabled={incomplete} onClick={async()=>{
+      try {await navigator.clipboard.writeText(message);setStatus('已复制核对请求，尚未发送。')}
+      catch {setStatus('请展开下方内容手动复制。')}
+    }}>复制核对请求</button>
+    <span role="status">{status}</span>
+    <details><summary>查看将复制的内容</summary><textarea aria-label="核对请求" readOnly value={message}/></details>
+  </section>
 }
 function Task({projects}:{projects:ProjectRecord[]}) {
   const {id}=useParams()
@@ -42,27 +45,28 @@ function Task({projects}:{projects:ProjectRecord[]}) {
   const looseReview=review.filter(f=>!safeSet.has(f.processFolder ?? ''))
   return <><Link to="/">← 我的项目</Link><h1>{p.name}</h1><p className="sub">{p.rootPath}</p>
     {p.incomplete && <p role="alert">仅列已读到的文件，本次扫描不完整。</p>}
+    <ReviewRequest key={p.id} root={p.rootPath} incomplete={!!p.incomplete}/>
     <Files title="优先核对的交付稿" rows={docs.filter(f=>f.flaggedFinal)} open/>
     <Files title="讲稿和交接说明" rows={p.sources??[]}/>
     <Files title="素材 · 保留" rows={p.originals??[]}/>
     <Files title="其他文档和可编辑底稿" rows={docs.filter(f=>!f.flaggedFinal && !p.sources?.some(s=>s.path===f.path))}/>
-    <h2>本次制作留下的文件</h2><p className="sub">表中是文件大小。确认交付版本后，再选择要移入废纸篓的过程文件夹或文件。</p>
+    <h2>本次制作留下的文件</h2><p className="sub">以下按文件名和目录初筛。可编辑的试看稿、旧版和备份仍可能有价值。</p>
     <Folders rows={folders}/>
     {['预览与试做','修改前备份','版本稿'].map(kind=><Files key={kind} title={safeSet.size ? `${kind}（过程文件夹外）` : kind} rows={looseReview.filter(r=>r.kind===kind)}/>)}
     <Files title="工具缓存" rows={p.assets.cachePaths}/>
     <Files title="其他工作文件 · 原位保留" rows={p.workingFiles?.filter(f=>!p.sources?.some(s=>s.path===f.path))??[]}/>
     {!review.length && !folders.length && <p>本次没有识别到过程文件夹或带预览、备份、版本标记的过程稿。</p>}
-    <PickReview key={p.id} root={p.rootPath} rows={review} folders={folders}/><p className="hint">在支持 Skill 的本机 AI 助手中说「给 {p.name} 收尾」，即可在当前窗口逐项核对。</p></>
+    <p className="hint">网页只读。未确认的文件留在原处，整批处理后有回收清单可查。</p></>
 }
 function Home({s}:{s:SnapshotPayload}){
   const [search,setSearch]=useState('')
   const tasks=s.projects.filter(p=>p.isTask)
   const summary=(p:ProjectRecord)=>{
     const fc=p.assets.reviewFolders?.length??0, rc=p.assets.reviewFiles?.length??0
-    return fc ? `${fc} 个过程夹 · ${rc} 份过程稿　→` : `${rc} 份过程稿　→`
+    return fc ? `${fc} 个过程夹 · ${rc} 份待核对　→` : `${rc} 份待核对　→`
   }
   const list=(projects:ProjectRecord[])=>projects.filter(p=>p.name.toLowerCase().includes(search.toLowerCase())).map(p=><Link key={p.id} className="task-link" to={'/task/'+p.id}><b>{p.name}</b><span>{summary(p)}</span></Link>)
-  return <><h1>项目收尾</h1><p className="sub">打开这次做的那份工作，核对交付稿、源文件和过程文件夹。</p>
+  return <><h1>项目收尾</h1><p className="sub">选定项目，把核对请求交给你信任的助手。先看哪些值得留，再决定整批是否回收。</p>
     <input type="search" aria-label="查找项目" value={search} onChange={e=>setSearch(e.target.value)} placeholder="输入项目或任务文件夹名称"/>
     {list(tasks)}<details open={!tasks.length || !!search}><summary>其他项目 <span>{s.projects.length-tasks.length}</span></summary>{list(s.projects.filter(p=>!p.isTask))}</details>
     <p className="hint">要收尾一个更小的任务，直接在聊天中说「给这个文件夹收尾」，并附上文件夹路径。</p></>

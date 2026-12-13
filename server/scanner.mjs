@@ -30,7 +30,7 @@ const officeOutputs = new Set(['.pptx', '.pdf', '.docx', '.xlsx'])
 const rawDirectory = /(^|\/)(素材|原始素材|原始|原稿|raw|sources?|assets?)(\/|$)/i
 const finalDirectory = /(^|\/)(成品|已交付|final|deliverables?)(\/|$)/i
 const finalLabel = /终稿|终版|最终版|定稿|(?:^|[ _.\-])final(?:[ _.\-]|$)/i
-const processDirSegment = /^(草稿|试排|渲染预览|过程文件|过程稿|中间文件|临时|临时文件|tmp|temp|drafts?|previews?|renders?|scratch|staging|\.work|\.drafts)$/i
+const processDirSegment = /^(草稿|试排|预览|渲染预览|过程文件|过程稿|中间文件|临时|临时文件|tmp|temp|drafts?|previews?|renders?|scratch|staging|\.work|\.drafts)$/i
 const processFileExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.pdf', '.mp4', '.mov', '.tmp', '.temp', '.bak', '.log', '.html', '.htm'])
 
 function topProcessFolder(relative) {
@@ -246,16 +246,19 @@ async function inspectProject(root, config, guard, task = null) {
       }
       counter.count += 1
       let info
-      try { info = await stat(absolute) } catch { continue }
+      try { info = await stat(absolute) } catch { incomplete = true; continue }
       counters.latest = Math.max(counters.latest, info.mtimeMs)
       const ext = path.extname(child.name).toLowerCase()
       const processFolder = topProcessFolder(relative)
-      const isSourceNote = /讲稿|演讲|开场|交接说明/.test(child.name)
+      const script = /讲稿|演讲|发言稿|开场|(?:^|[ _.\-])(speech|speaker[ _-]?notes)(?:[ _.\-]|$)/i.test(child.name)
+      const source = /交接|手改|手工修改|里程碑|(?:^|[ _.\-])(handoff|milestone)(?:[ _.\-]|$)/i.test(child.name)
+      const isSourceNote = script || source
       const isDeliverable = deliverableExtensions.has(ext) || /(^|\/)(成品|成果|final|output|deliverables?)(\/|$)/i.test(rel)
       const isRaw = rawDirectory.test(relative) || (rawExtensions.has(ext) && !processFolder)
-      const protectedFile = retained.has(rel) || finalDirectory.test(relative) || (Boolean(processFolder) && (finalLabel.test(child.name) || isSourceNote))
+      const protectedFile = retained.has(rel) || finalDirectory.test(relative) || finalLabel.test(child.name)
       const file = { path: rel, logicalBytes: info.size, mtimeMs: info.mtimeMs, ino: String(info.ino), dev: String(info.dev) }
-      const kind = !protectedFile && !isRaw && (reviewKind(child.name, ext) || (processFolder && processFileExtensions.has(ext) ? '预览与试做' : null))
+      // Exclude source notes from routine recycling, even outside process folders.
+      const kind = !protectedFile && !isRaw && !isSourceNote && (reviewKind(child.name, ext) || (processFolder && processFileExtensions.has(ext) ? '预览与试做' : null))
       if (processFolder) {
         const entry = ensureFolder(processFolder)
         if (kind) {
@@ -269,7 +272,13 @@ async function inspectProject(root, config, guard, task = null) {
       }
       if (task && isRaw) originals.push(file)
       else if (task && !kind && !protectedFile && !isDeliverable) workingFiles.push(file)
-      if (task && isSourceNote) sources.push(file)
+      if (task && isSourceNote && !isRaw) {
+        // A separate batch-only category. Never offer a speech in manual or folder cleanup.
+        const speech = script && !source && ext === '.docx'
+          ? (/开场|片段|选段|结尾|opening|fragment|excerpt/i.test(child.name) ? 'fragment' : 'script') : undefined
+        const speechDraft = Boolean(speech && !protectedFile && (speech === 'fragment' || reviewKind(child.name,ext)))
+        sources.push({ ...file, speech, speechDraft })
+      }
       if (isRaw) counters.raw += info.size
       else if (kind) {
         reviewBytes += info.size
@@ -289,8 +298,8 @@ async function inspectProject(root, config, guard, task = null) {
       ...f,
       safeToRecycleWhole: !incomplete && f.retainedCount === 0 && f.fileCount > 0,
       recommendation: !incomplete && f.retainedCount === 0
-        ? '建议可整夹移入废纸篓'
-        : '含保留/工作文件，请逐项核对，不建议整夹删除',
+        ? '只发现过程稿，仍需核对用途'
+        : '混合目录，整夹保留',
     }))
     .sort((a, b) => Number(b.safeToRecycleWhole) - Number(a.safeToRecycleWhole) || b.logicalBytes - a.logicalBytes)
 
@@ -299,7 +308,7 @@ async function inspectProject(root, config, guard, task = null) {
   const idleDays = (Date.now() - (counters.latest || Date.now())) / 864e5
   const isRepo = names.has('.git')
   const workingTree = isRepo ? 'unknown' : 'not_applicable'
-  const blockReasons = isRepo ? ['Git 工作区未执行动态验证，V0.1 暂不允许执行收尾'] : []
+  const blockReasons = isRepo ? ['仅做预览，执行前还需核对 Git 工作区和推送状态'] : []
   const lifecycleStatus = blockReasons.length ? 'blocked' : idleDays > 14 ? 'idle_wrap_candidate' : 'active'
   const agents = []
   if (names.has('CLAUDE.md') || names.has('.claude')) agents.push('Claude Code')
@@ -336,8 +345,15 @@ export async function taskReport(target, suppliedConfig) {
     if (guard.excluded(p) || await stat(path.join(p,'.obsidian')).then(()=>true,()=>false)) throw Error('这个目录在保护范围内')
   }
   if (!(await stat(root)).isDirectory()) throw Error('需要一个任务文件夹')
-  const task = (config.tasks ?? []).find(t => normalize(t.root) === root) ?? {}
-  return inspectProject(root,config,guard,task)
+  // A registered keep must also survive a review opened at a parent or subdirectory.
+  const keep = []
+  for (const task of config.tasks ?? []) {
+    for (const pin of task.keep ?? []) {
+      const file = path.resolve(normalize(task.root), pin)
+      if (within(file,root)) keep.push(path.relative(root,file))
+    }
+  }
+  return inspectProject(root,config,guard,{ keep })
 }
 
 export async function createSnapshot(inputConfig) {

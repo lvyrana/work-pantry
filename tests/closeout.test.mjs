@@ -103,3 +103,25 @@ test('process folders summarize cleanly, block mixed/protected folders, and recy
     assert.equal(await readFile(path.join(root,'临时','.env'),'utf8'),'SECRET=1')
   } finally {await rm(dir,{recursive:true,force:true})}
 })
+
+test('speech notes and annotated slides are never ordinary version or preview candidates',async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'closeout-speech-'))
+  try {
+    const root=path.join(dir,'task')
+    await mkdir(path.join(root,'草稿'),{recursive:true})
+    const protectedNames=['汇报_V3.6 演讲稿版.pptx','开场_V2.docx','交接说明_备份.docx','逐页演讲稿_预览.pdf','草稿/开场_V1.docx']
+    for (const rel of [...protectedNames,'草稿/p1.png','报告_预览.pdf','汇报_终版.pptx']) {
+      await writeFile(path.join(root,rel),'mock')
+    }
+    const config={scanRoots:[dir],tasks:[],explicitExcludedRoots:[],maxFilesPerProject:100}
+    const r=await taskReport(root,config)
+    assert.deepEqual(new Set(r.assets.reviewFiles.map(x=>x.path)),new Set(['草稿/p1.png','报告_预览.pdf']))
+    assert.equal(r.assets.reviewFolders[0].safeToRecycleWhole,false)
+    assert.equal(r.deliverablePaths.find(x=>x.path===protectedNames[0])?.flaggedFinal,false)
+    assert.deepEqual(new Set(r.sources.map(f=>f.path)),new Set(protectedNames))
+    const plan=path.join(dir,'plan.json')
+    await writeFile(plan, JSON.stringify(r))
+    await assert.rejects(recycle(plan,[protectedNames[0]],true,{config,trash:dir}),/不属于/)
+    await assert.rejects(recycle(plan,['草稿'],true,{config,trash:dir}),/禁止整夹回收/)
+  } finally {await rm(dir,{recursive:true,force:true})}
+})
